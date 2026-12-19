@@ -50,7 +50,40 @@ pub fn read_text(path: &Path) -> Result<String, String> {
     // BOM UTF-8/UTF-16, gültiges UTF-8, sonst Windows-1252 (ältere LaTeX-Dateien).
     let (text, encoding) = crate::core::encoding::decode(&bytes);
     remember_encoding(path, encoding);
-    Ok(text)
+    // Windows-Zeilenenden (CRLF) im ganzen Programm als LF behandeln; beim Speichern stellt `write_text_atomic`
+    // sie wieder her (sonst änderte jedes Speichern jede Zeile der Datei).
+    let crlf = text.matches("\r\n").count();
+    let only_lf = text.matches('\n').count() - crlf;
+    let windows = crlf > 0 && crlf >= only_lf;
+    remember_crlf(path, windows);
+    Ok(if windows {
+        text.replace("\r\n", "\n")
+    } else {
+        text
+    })
+}
+
+/// Dateien mit überwiegend CRLF-Zeilenenden (Schlüssel wie bei der Kodierung).
+static CRLF_FILES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn remember_crlf(path: &Path, crlf: bool) {
+    let key = encoding_key(path);
+    if let Ok(mut list) = CRLF_FILES.lock() {
+        list.retain(|known| *known != key);
+        if crlf {
+            list.push(key);
+            if list.len() > 256 {
+                list.remove(0);
+            }
+        }
+    }
+}
+
+fn remembered_crlf(path: &Path) -> bool {
+    let key = encoding_key(path);
+    CRLF_FILES
+        .lock()
+        .is_ok_and(|list| list.iter().any(|known| *known == key))
 }
 
 /// Schlüssel für den Kodierungs-Merker: kanonischer Pfad, `/` als Trenner, unter Windows ohne
@@ -110,6 +143,14 @@ pub fn take_encoding_notice(path: &Path) -> bool {
 /// Textdateien werden in der beim Lesen erkannten Kodierung zurückgeschrieben; ist ein Zeichen
 /// dort nicht darstellbar, wird UTF-8 gespeichert (`take_encoding_notice` meldet es).
 pub fn write_text_atomic(path: &Path, content: &str) -> Result<(), String> {
+    // ursprünglich CRLF: alle Zeilenenden so schreiben (auch neu hinzugekommene)
+    let converted;
+    let content = if remembered_crlf(path) {
+        converted = content.replace("\r\n", "\n").replace('\n', "\r\n");
+        converted.as_str()
+    } else {
+        content
+    };
     if let Some(encoding) = remembered_encoding(path) {
         match crate::core::encoding::encode(content, encoding) {
             Some(bytes) => return write_bytes_atomic(path, &bytes),
@@ -803,6 +844,28 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), "a😀".as_bytes());
         write_text_atomic(&path, "ä").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), "ä".as_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crlf_files_are_read_as_lf_and_written_back_as_crlf() {
+        let dir = temp_dir("crlf");
+        let path = dir.join("windows.tex");
+        std::fs::write(&path, "a\r\nb\r\n\r\nc\r\n").unwrap();
+        assert_eq!(read_text(&path).unwrap(), "a\nb\n\nc\n");
+        // unverändert gespeichert: gleiche Bytes; neue Zeilen bekommen ebenfalls CRLF
+        write_text_atomic(&path, "a\nb\n\nc\n").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"a\r\nb\r\n\r\nc\r\n");
+        write_text_atomic(&path, "a\nb\nneu\nc\n").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"a\r\nb\r\nneu\r\nc\r\n");
+        // LF-Dateien bleiben LF, auch wenn der Pfad vorher CRLF war
+        std::fs::write(&path, "x\ny\n").unwrap();
+        assert_eq!(read_text(&path).unwrap(), "x\ny\n");
+        write_text_atomic(&path, "x\ny\nz\n").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"x\ny\nz\n");
+        // überwiegend LF mit einzelnen CRLF-Zeilen: nichts wird angefasst
+        std::fs::write(&path, "a\nb\nc\r\nd\n").unwrap();
+        assert_eq!(read_text(&path).unwrap(), "a\nb\nc\r\nd\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

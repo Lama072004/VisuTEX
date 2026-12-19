@@ -1,0 +1,4 @@
+# Testdokumente müssen auf allen Systemen byteweise gleich sein: die Round-Trip-Tests vergleichen Zeichen für Zeichen
+# (unter Windows würde Git sie sonst mit CRLF auschecken).
+tests/fixtures/** text eol=lf
+src-tauri/tests/fixtures/** text eol=lf

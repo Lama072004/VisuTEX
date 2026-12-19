@@ -101,6 +101,11 @@ code{font-size:13px}dt{font-weight:600;margin-top:6px}dd{margin:0}
   <time datetime="2026-12-18T15:32:50+01:00">2026-12-18 15:32:50+01:00</time>
   <dl><dt>Symptom</dt><dd>Rechts, Rechts, Links drehen ergab nicht 90°.</dd><dt>Ursache</dt><dd>Der Winkel kam aus der zuletzt gezeichneten Menüleiste, nicht aus dem Dokument.</dd><dt>Lösung</dt><dd>Beim Klick wird der aktuelle Winkel aus dem Editor gelesen. Szenario „Bild drehen, zuschneiden und zurücksetzen“.</dd></dl>
 </article>
+<article id="P-017" class="entry problems" data-type="problems" data-status="gelöst" data-time="2026-12-19T11:48:05+01:00" data-refs="">
+  <h3>P-017 · Windows: CRLF-Dateien änderten beim Speichern jede Zeile; Testdokumente unter Windows mit CRLF</h3>
+  <time datetime="2026-12-19T11:48:05+01:00">2026-12-19 11:48:05+01:00</time>
+  <dl><dt>Symptom</dt><dd>GitHub-Windows-Lauf: core_roundtrip argument_edit_changes_only_that_span und patch_environment_arguments_keeps_indentation schlugen fehl (gemischte Zeilenenden im Ergebnis), unter Linux grün.</dd><dt>Ursache</dt><dd>Die Round-Trip-Tests lasen Testdokumente, die Git unter Windows mit CRLF auscheckt. Dahinter steckt ein echtes Problem: Eine CRLF-Datei (unter Windows der Normalfall) wurde beim Speichern gemischt (neu erzeugte Zeilen LF, unveränderte CRLF).</dd><dt>Lösung</dt><dd>files::read_text liest überwiegend-CRLF-Dateien als LF und merkt sich das je Pfad; write_text_atomic stellt CRLF wieder her (wie bei der Kodierung). .gitattributes: tests/fixtures/** eol=lf. Test crlf_files_are_read_as_lf_and_written_back_as_crlf.</dd><dt>Lerneffekt</dt><dd>Der Windows-Lauf in GitHub findet Fehler, die unter Linux unsichtbar sind – Windows-VM und CI-Lauf einplanen.</dd></dl>
+</article>
 <!-- ENTRIES-END -->
 </main>
 <script>const f=document.getElementById('filter');if(f)f.addEventListener('input',()=>{const q=f.value.toLowerCase();for(const e of document.querySelectorAll('.entry'))e.hidden=!e.textContent.toLowerCase().includes(q);});</script>
