@@ -277,8 +277,8 @@ jobs:
               update-mime-database /usr/share/mime
               # Inhalt wie echte Dateien (leere Dateien gelten als application/x-zerosize)
               mkdir -p /tmp/mime && cd /tmp/mime
-              printf 'PK' > probe.vtxaddon
-              printf 'PK' > probe.visutex
+              printf 'PK\003\004' > probe.vtxaddon
+              printf 'PK\003\004' > probe.visutex
               printf '{}' > probe.vtxslides
               for probe in probe.vtxaddon:application/x-visutex-addon probe.vtxslides:application/x-visutex-slides probe.visutex:application/x-visutex-project; do
                 file="${probe%%:*}"; expected="${probe#*:}"
