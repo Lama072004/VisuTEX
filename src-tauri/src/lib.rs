@@ -5,25 +5,36 @@
 //! Dateien oder Tectonic benutzen, laufen in `spawn_blocking`, damit die
 //! Oberfläche nie einfriert.
 
+pub mod addon_runtime;
 pub mod addons;
 pub mod compile;
 pub mod container;
 pub mod core;
+pub mod daten;
 pub mod embedded;
+pub mod fenster;
 pub mod files;
 pub mod fonts;
+pub mod handout;
 pub mod history;
 pub mod images;
 pub mod launch;
+pub mod linux_grafik;
+pub mod pathguard;
 pub mod pdf;
+pub mod pdf_worker;
 pub mod prepare;
 pub mod preview;
 pub mod references;
+pub mod serial;
 pub mod setup;
 pub mod share;
+pub mod spell;
 pub mod system;
 pub mod templates;
+pub mod tex_worker;
 pub mod texbundle;
+pub mod texformat;
 pub mod updates;
 pub mod zotero;
 
@@ -50,6 +61,9 @@ use texbundle::{BundleConfig, BundleInfo};
 struct AppState {
     pdfs: PdfStore,
     tex: std::sync::Mutex<TexOptions>,
+    data: std::sync::Arc<daten::DataCache>,
+    bib: std::sync::Arc<references::BibCache>,
+    spelling: std::sync::Arc<spell::Spelling>,
 }
 
 /// Einstellungen der TeX-Engine aus den App-Optionen (vom Frontend gesetzt).
@@ -170,6 +184,24 @@ fn ensure_project_root(path: &Option<String>) -> Result<Option<PathBuf>, String>
     }
 }
 
+/// Arbeitsordner eines ungespeicherten Dokuments (je Fenster), für eingebettete Bilder.
+fn unsaved_root(window_label: &str) -> Result<PathBuf, String> {
+    let name: String = window_label
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let path = std::env::temp_dir()
+        .join("visutex-ungespeichert")
+        .join(name);
+    std::fs::create_dir_all(&path).map_err(|error| {
+        format!(
+            "Arbeitsordner „{}“ nicht verfügbar: {error}",
+            path.display()
+        )
+    })?;
+    Ok(path)
+}
+
 fn parent_dir(path: &Path) -> Result<PathBuf, String> {
     path.parent()
         .map(Path::to_path_buf)
@@ -206,8 +238,9 @@ fn new_temp_root(app: &AppHandle) -> Result<PathBuf, String> {
             }
         }
     }
-    let root = base.join(format!("projekt-{stamp}"));
-    std::fs::create_dir_all(&root).map_err(|error| {
+    // immer ein **neuer** Ordner: zwei Aufrufe in derselben Millisekunde teilten sonst einen
+    // Ordner, und das Aufräumen eines fehlgeschlagenen Imports löschte den des anderen
+    let root = files::create_unique_dir(&base, &format!("projekt-{stamp}")).map_err(|error| {
         format!("Temporärer Projektordner konnte nicht angelegt werden: {error}")
     })?;
     allow_asset_directory(app, &root);
@@ -236,6 +269,17 @@ struct AppInfo {
     version: String,
     bundle: BundleInfo,
     available_fonts: Vec<String>,
+    /// Testversion mit lokalem Update-Feed (Feature `update-testfeed`)
+    update_testfeed: bool,
+}
+
+/// Nur erhalten, wenn hinter `\end{document}` wirklich etwas steht (sonst die übliche Leerzeile).
+fn text_after_document(postamble: &str) -> String {
+    if postamble.trim().is_empty() {
+        String::new()
+    } else {
+        postamble.to_string()
+    }
 }
 
 #[tauri::command]
@@ -252,6 +296,7 @@ async fn app_info(app: AppHandle, allow_online: bool) -> Result<AppInfo, String>
             version,
             bundle: texbundle::bundle_info(&config),
             available_fonts,
+            update_testfeed: updates::TESTFEED_BUILD,
         })
     })
     .await
@@ -291,21 +336,50 @@ async fn export_document(
     document: Value,
     settings: Value,
     custom_preamble: Option<String>,
+    exact_code: Option<String>,
+    partial: Option<bool>,
 ) -> Result<ExportResult, String> {
     let dirs = addon_dirs(&app)?;
     blocking(move || {
         let settings = DocumentSettings::from_value(&settings);
         let addon_preamble = dirs.preamble();
-        Ok(export_core(
-            &document,
-            &ExportOptions {
-                settings: &settings,
-                custom_preamble: custom_preamble.as_deref(),
-                addon_preamble: &addon_preamble,
-            },
-        ))
+        let options = ExportOptions {
+            settings: &settings,
+            custom_preamble: custom_preamble.as_deref(),
+            addon_preamble: &addon_preamble,
+        };
+        // Teildatei ohne Präambel (Review-Nachprüfung M-2): Änderungen mit Präfix, siehe `core::partial_file`.
+        let partial = partial.unwrap_or(false);
+        // Ohne `exact_code` (oder bei gleichem Text) unverändert wie bisher.
+        let Some(exact) = exact_code else {
+            return Ok(if partial {
+                core::partial_file::export_partial(&document, &options)
+            } else {
+                export_core(&document, &options)
+            });
+        };
+        let (mut result, codes) =
+            core::export::export_with_block_codes_mode(&document, &options, partial);
+        if exact != result.latex {
+            let count = document
+                .get("content")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            result.block_lines = core::cursor::locate_block_lines(&exact, &codes, count);
+            result.block_lines_located = true;
+        }
+        Ok(result)
     })
     .await
+}
+
+/// Zu speichernder Inhalt einer Teildatei ohne Präambel (`core::partial_file::file_text`).
+#[tauri::command]
+async fn partial_file_text(
+    latex: String,
+    generated_preamble: String,
+) -> Result<core::partial_file::PartialText, String> {
+    blocking(move || Ok(core::partial_file::file_text(&latex, &generated_preamble))).await
 }
 
 #[tauri::command]
@@ -328,6 +402,8 @@ struct SyncResult {
     warnings: Vec<String>,
     raw_block_count: usize,
     missing_resources: Vec<String>,
+    /// Zeilen je oberstem Block im übergebenen `code` ([0, 0] = kein Code) – für den Cursor-Sync.
+    block_lines: Vec<[u32; 2]>,
 }
 
 /// Code-Ansicht → visuelle Ansicht. Entspricht die Präambel der beim Wechsel
@@ -339,8 +415,10 @@ async fn code_to_document(
     generated_preamble: Option<String>,
     custom_preamble: Option<String>,
     project_root: Option<String>,
+    locate_blocks: Option<bool>,
 ) -> Result<SyncResult, String> {
     let root = project_root_opt(&project_root);
+    let locate_blocks = locate_blocks.unwrap_or(false);
     blocking(move || {
         let mut settings = DocumentSettings::from_value(&settings);
         let imported = import_core(&code, &settings);
@@ -359,6 +437,9 @@ async fn code_to_document(
                 settings = DocumentSettings::from_value(&merged);
                 custom = Some(preamble.trim_end().to_string());
             }
+            // Text hinter dem Dokumentende gehört zur Datei, auch bei unveränderter Präambel
+            settings.after_document = text_after_document(&imported.postamble);
+            (settings.body_start, settings.body_end) = core::export::body_margins(&code);
         }
         let missing_resources = match &root {
             Some(root) => files::missing_resources(&code, root)
@@ -367,6 +448,20 @@ async fn code_to_document(
                 .collect(),
             None => Vec::new(),
         };
+        // Ortung (zweiter Export) nur auf Anforderung: nur der Moduswechsel braucht sie.
+        let block_lines = if locate_blocks {
+            core::cursor::locate_for_document(
+                &imported.doc,
+                &ExportOptions {
+                    settings: &settings,
+                    custom_preamble: custom.as_deref(),
+                    addon_preamble: &[],
+                },
+                &code,
+            )
+        } else {
+            Vec::new()
+        };
         Ok(SyncResult {
             document: imported.doc,
             settings,
@@ -374,9 +469,32 @@ async fn code_to_document(
             warnings: imported.warnings,
             raw_block_count: imported.raw_block_count,
             missing_resources,
+            block_lines,
         })
     })
     .await
+}
+
+/// Cursor-Sync visuell → Code (Position des Texthinweises im Block des angezeigten Codes).
+#[tauri::command]
+async fn cursor_to_code(
+    code: String,
+    block_lines: Vec<[u32; 2]>,
+    block: usize,
+    hint: core::cursor::CursorHint,
+) -> Result<core::cursor::CodeCursor, String> {
+    blocking(move || Ok(core::cursor::to_code(&code, &block_lines, block, &hint))).await
+}
+
+/// Cursor-Sync Code → visuell (Block und Texthinweis zu Zeile/Spalte).
+#[tauri::command]
+async fn cursor_to_block(
+    code: String,
+    block_lines: Vec<[u32; 2]>,
+    line: u32,
+    column: u32,
+) -> Result<Option<core::cursor::BlockCursor>, String> {
+    blocking(move || Ok(core::cursor::to_block(&code, &block_lines, line, column))).await
 }
 
 fn project_root_opt(path: &Option<String>) -> Option<PathBuf> {
@@ -402,6 +520,323 @@ fn chart_from_code(code: String) -> Option<core::chart::Chart> {
 #[tauri::command]
 fn chart_parse_table(text: String) -> Vec<Vec<String>> {
     core::chart::parse_table(&text)
+}
+
+/// Zitatsuche beim Tippen in der Literaturdatei des Projekts.
+#[tauri::command]
+async fn bib_search(
+    app: AppHandle,
+    project_root: String,
+    file: String,
+    query: String,
+) -> Result<Vec<bibtex::BibHit>, String> {
+    let cache = app.state::<AppState>().bib.clone();
+    blocking(move || {
+        let path = bib_path(&project_root, &file)?;
+        Ok(bibtex::search(&cache.entries(&path), &query, 8))
+    })
+    .await
+}
+
+/// Literaturansicht: Einträge mit Problemen und Verwendung.
+#[tauri::command]
+async fn bib_report(
+    project_root: String,
+    file: String,
+    cited: Vec<String>,
+) -> Result<core::bib_check::LiteratureReport, String> {
+    blocking(move || {
+        let path = bib_path(&project_root, &file)?;
+        let entries = if path.exists() {
+            bibtex::parse(&files::read_text(&path)?)
+        } else {
+            Vec::new()
+        };
+        Ok(core::bib_check::report(&entries, &cited))
+    })
+    .await
+}
+
+// ---------------------------------------------------------------- Serienbriefe
+
+static SERIAL_CANCELLED: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn serial_cancelled() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<String>> {
+    SERIAL_CANCELLED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SerialRequest {
+    document: Value,
+    settings: Value,
+    custom_preamble: Option<String>,
+    project_root: Option<String>,
+    data: String,
+    folder: String,
+    allow_online: bool,
+}
+
+/// Je Zeile der Datendatei ein PDF.
+#[tauri::command]
+async fn serial_export(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    request: SerialRequest,
+) -> Result<serial::SerialResult, String> {
+    let dirs = addon_dirs(&app)?;
+    let config = bundle_config(&app, request.allow_online)?;
+    let label = window.label().to_string();
+    serial_cancelled().remove(&label);
+    let progress = app.clone();
+    blocking(move || {
+        let addon_preamble = dirs.preamble();
+        let root = project_root_opt(&request.project_root);
+        serial::run(
+            &serial::SerialInput {
+                document: &request.document,
+                settings: &request.settings,
+                custom_preamble: request.custom_preamble.as_deref(),
+                addon_preamble: &addon_preamble,
+                project_root: root.as_deref(),
+                data: Path::new(&request.data),
+                folder: Path::new(&request.folder),
+            },
+            &config,
+            &dirs.search_paths(),
+            &mut |done, total| {
+                let _ = progress.emit_to(
+                    label.as_str(),
+                    "serial-progress",
+                    serde_json::json!({ "done": done, "total": total }),
+                );
+                !serial_cancelled().contains(&label)
+            },
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+fn serial_cancel(window: tauri::WebviewWindow) {
+    serial_cancelled().insert(window.label().to_string());
+}
+
+// ---------------------------------------------------------------- Export HTML, Markdown, EPUB
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WebExport {
+    path: String,
+    /// `html` | `md` | `epub`
+    format: String,
+    document: Value,
+    settings: Value,
+    custom_preamble: Option<String>,
+    project_root: Option<String>,
+    /// LaTeX → MathML (von der Oberfläche mit KaTeX gesetzt)
+    math: std::collections::HashMap<String, String>,
+    /// Zeitstempel fürs EPUB
+    modified: String,
+}
+
+#[tauri::command]
+async fn export_web(export: WebExport) -> Result<Vec<String>, String> {
+    blocking(move || {
+        let settings = DocumentSettings::from_value(&export.settings);
+        let root = project_root_opt(&export.project_root);
+        let bibliography = export
+            .project_root
+            .as_deref()
+            .and_then(|root| bib_path(root, &settings.bibliography.file).ok())
+            .and_then(|path| files::read_text(&path).ok())
+            .map(|text| bibtex::parse(&text))
+            .unwrap_or_default();
+        let preamble = export.custom_preamble.unwrap_or_default();
+        let image = |path: &str| {
+            let root = root.as_deref()?;
+            let loaded = images::docx_project_image(root, path, &preamble).ok()??;
+            Some((format!("image/{}", loaded.extension), loaded.bytes))
+        };
+        let source = core::web_export::Source {
+            document: &export.document,
+            settings: &settings,
+            bibliography: &bibliography,
+            math: &export.math,
+            image: &image,
+        };
+        let (bytes, warnings) = match export.format.as_str() {
+            "html" => {
+                let (text, warnings) = core::web_export::html::document(&source);
+                (text.into_bytes(), warnings)
+            }
+            "md" => {
+                let (text, warnings) = core::web_export::markdown::document(&source);
+                (text.into_bytes(), warnings)
+            }
+            "epub" => core::web_export::epub::document(&source, &export.modified)?,
+            other => return Err(format!("Unbekanntes Format „{other}“.")),
+        };
+        files::write_bytes_atomic(Path::new(&export.path), &bytes)?;
+        Ok(warnings)
+    })
+    .await
+}
+
+// ---------------------------------------------------------------- Rechtschreibung
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SpellResult {
+    /// gibt es ein Wörterbuch für die Sprache?
+    available: bool,
+    /// Funde je übergebenem Text
+    blocks: Vec<Vec<spell::Miss>>,
+}
+
+fn spell_bcp47(language: &str) -> &'static str {
+    core::languages::get(language).bcp47.as_str()
+}
+
+#[tauri::command]
+async fn spell_check(
+    app: AppHandle,
+    texts: Vec<String>,
+    language: String,
+    project_root: Option<String>,
+) -> Result<SpellResult, String> {
+    let data = data_dir(&app)?;
+    let spelling = app.state::<AppState>().spelling.clone();
+    blocking(move || {
+        let Some(checker) = spelling.checker(&data, spell_bcp47(&language))? else {
+            return Ok(SpellResult {
+                available: false,
+                blocks: Vec::new(),
+            });
+        };
+        let extra = spell::extra_words(&data, project_root_opt(&project_root).as_deref());
+        Ok(SpellResult {
+            available: true,
+            blocks: texts
+                .iter()
+                .map(|text| checker.check(text, &extra))
+                .collect(),
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn spell_suggest(
+    app: AppHandle,
+    word: String,
+    language: String,
+) -> Result<Vec<String>, String> {
+    let data = data_dir(&app)?;
+    let spelling = app.state::<AppState>().spelling.clone();
+    blocking(move || {
+        Ok(spelling
+            .checker(&data, spell_bcp47(&language))?
+            .map(|checker| checker.suggest(&word))
+            .unwrap_or_default())
+    })
+    .await
+}
+
+/// `project_root`: ins Projektwörterbuch, sonst ins Benutzerwörterbuch.
+#[tauri::command]
+async fn spell_add_word(
+    app: AppHandle,
+    word: String,
+    project_root: Option<String>,
+) -> Result<(), String> {
+    let data = data_dir(&app)?;
+    blocking(move || spell::add_word(&data, project_root_opt(&project_root).as_deref(), &word))
+        .await
+}
+
+#[tauri::command]
+async fn spell_add_dictionary(app: AppHandle, path: String) -> Result<String, String> {
+    let data = data_dir(&app)?;
+    let spelling = app.state::<AppState>().spelling.clone();
+    blocking(move || spell::add_dictionary(&data, Path::new(&path), &spelling)).await
+}
+
+// ---------------------------------------------------------------- Verknüpfte Daten
+
+fn data_root(project_root: &str) -> Result<PathBuf, String> {
+    project_root_opt(&Some(project_root.to_string()))
+        .ok_or_else(|| "Kein Projektordner vorhanden.".to_string())
+}
+
+/// Datei verknüpfen: liegt sie außerhalb des Projekts, wird sie nach `Daten/` kopiert.
+#[tauri::command]
+async fn data_link_file(
+    app: AppHandle,
+    project_root: String,
+    source: String,
+) -> Result<String, String> {
+    let store = data_dir(&app)?;
+    blocking(move || daten::link_file(&data_root(&project_root)?, Path::new(&source), &store)).await
+}
+
+#[tauri::command]
+async fn data_inspect(
+    app: AppHandle,
+    project_root: String,
+    file: String,
+    language: String,
+) -> Result<daten::Inspection, String> {
+    let store = data_dir(&app)?;
+    let cache = app.state::<AppState>().data.clone();
+    blocking(move || daten::inspect(&data_root(&project_root)?, &file, &language, &store, &cache))
+        .await
+}
+
+#[tauri::command]
+async fn data_extract(
+    app: AppHandle,
+    project_root: String,
+    link: core::daten::DataLink,
+    language: String,
+) -> Result<core::daten::Extract, String> {
+    let cache = app.state::<AppState>().data.clone();
+    blocking(move || daten::extract(&data_root(&project_root)?, &link, &language, &cache)).await
+}
+
+/// Zustand der Verknüpfungen des Dokuments (`ok`, `changed`, `missing`, `error`).
+#[tauri::command]
+async fn data_links_status(
+    app: AppHandle,
+    project_root: String,
+    links: Vec<core::daten::DataLink>,
+    language: String,
+) -> Result<Vec<daten::LinkStatus>, String> {
+    let store = data_dir(&app)?;
+    let cache = app.state::<AppState>().data.clone();
+    blocking(move || {
+        Ok(daten::status(
+            &data_root(&project_root)?,
+            &links,
+            &language,
+            &store,
+            &cache,
+        ))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn data_refresh_from_original(
+    app: AppHandle,
+    project_root: String,
+    file: String,
+) -> Result<(), String> {
+    let store = data_dir(&app)?;
+    blocking(move || daten::refresh_from_original(&data_root(&project_root)?, &file, &store)).await
 }
 
 // ---------------------------------------------------------------- Versionsverlauf und Vergleich
@@ -624,6 +1059,209 @@ async fn export_latex_zip(
     .await
 }
 
+// ------------------------------------------------------------------ Word-Dokumente (.docx)
+
+/// Höchstgröße einer Word-Datei beim Öffnen (der ZIP-Leser begrenzt zusätzlich den entpackten Inhalt).
+const MAX_DOCX_FILE: u64 = 256 * 1024 * 1024;
+
+/// Word-Dokument öffnen: der Inhalt wird zu einem neuen, ungespeicherten VisuTeX-Dokument
+/// (Arbeitsordner wie bei neuen Dokumenten, Bilder in `Abbildungen/`).
+#[tauri::command]
+async fn import_docx(app: AppHandle, path: String) -> Result<OpenedProject, String> {
+    let root = new_temp_root(&app)?;
+    let handle = app.clone();
+    let cleanup = root.clone();
+    let result = blocking(move || {
+        let path = PathBuf::from(path);
+        let size = std::fs::metadata(&path)
+            .map_err(|error| format!("Die Word-Datei ist nicht lesbar: {error}"))?
+            .len();
+        if size > MAX_DOCX_FILE {
+            return Err("Die Word-Datei ist zu groß (höchstens 256 MB).".into());
+        }
+        let bytes = std::fs::read(&path)
+            .map_err(|error| format!("Die Word-Datei ist nicht lesbar: {error}"))?;
+        let mut store = |image: &core::docx::DocxImage| {
+            images::store_image_bytes(&root, &image.stem, &image.extension, &image.bytes)
+                .map(|stored| stored.latex_path)
+        };
+        let imported = core::docx::import_docx(&bytes, &mut store)?;
+        let mut settings =
+            serde_json::to_value(DocumentSettings::default()).map_err(|error| error.to_string())?;
+        merge_json(&mut settings, &imported.settings_patch);
+        let settings = DocumentSettings::from_value(&settings);
+        ensure_bib_file(&root, &settings);
+        let loaded = LoadedProject {
+            project: Project::new(settings, imported.doc),
+            assets: Vec::new(),
+            warnings: imported.warnings,
+            migrated: false,
+        };
+        finish_opened(&handle, loaded, root, None, "visutex", true)
+    })
+    .await;
+    if result.is_err() {
+        // eben angelegter Arbeitsordner (nur Bilder aus diesem Import) – nichts liegen lassen
+        let _ = std::fs::remove_dir_all(&cleanup);
+    }
+    result
+}
+
+/// Meldung bei Abbruch (die Oberfläche erkennt sie und zeigt keinen Fehlerdialog).
+const EXPORT_CANCELLED: &str = "Export abgebrochen.";
+
+/// Fenster, deren laufender Word-Export abgebrochen werden soll.
+static DOCX_CANCELLED: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn docx_cancelled(window: &str) -> bool {
+    DOCX_CANCELLED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(window)
+}
+
+#[tauri::command]
+async fn cancel_docx_export(window: tauri::WebviewWindow) {
+    DOCX_CANCELLED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(window.label().to_string());
+}
+
+/// Dokument als Word-Datei schreiben. LaTeX-Inhalte ohne Word-Entsprechung (TikZ, eigene
+/// Umgebungen, Titelseiten …) werden mit der eingebauten TeX-Engine als Bild gesetzt.
+/// Gibt Hinweise zu nicht oder nur näherungsweise übernommenen Inhalten zurück.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn export_docx(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    path: String,
+    document: Value,
+    settings: Value,
+    custom_preamble: Option<String>,
+    project_root: Option<String>,
+    options: core::docx::DocxExportOptions,
+    allow_online: bool,
+) -> Result<Vec<String>, String> {
+    let dirs = addon_dirs(&app)?;
+    let config = bundle_config(&app, allow_online)?;
+    let progress_window = window.label().to_string();
+    let progress_app = app.clone();
+    DOCX_CANCELLED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&progress_window);
+    blocking(move || {
+        let settings = DocumentSettings::from_value(&settings);
+        let root = project_root_opt(&project_root);
+        let addon_preamble = dirs.preamble();
+        let exported = export_core(
+            &document,
+            &ExportOptions {
+                settings: &settings,
+                custom_preamble: custom_preamble.as_deref(),
+                addon_preamble: &addon_preamble,
+            },
+        );
+        if let Some(root) = &root {
+            // eingebettete Bilder und eigene TeX-Dateien für das Setzen bereitstellen
+            files::write_assets(root, &exported.assets)?;
+            core::support::write_files(&exported.latex, root, false)?;
+        }
+        let bibliography = root.as_ref().and_then(|root| {
+            let file = settings.bibliography.file.trim();
+            (!file.is_empty() && is_safe_relative_path(file))
+                .then(|| files::read_text(&root.join(file)).ok())
+                .flatten()
+        });
+        let preamble = exported.preamble.clone();
+        // Bilder nur aus dem Projektordner und begrenzt groß; abgelehnte Pfade für die Hinweise
+        let mut outside: Vec<String> = Vec::new();
+        let mut too_large: Vec<String> = Vec::new();
+        let mut load_image = |src: &str, latex_path: &str| {
+            if let Some((extension, bytes)) = core::docx::image_from_data_url(src) {
+                return images::docx_image(&extension, bytes);
+            }
+            let root = root.as_deref()?;
+            match images::docx_project_image(root, latex_path, &preamble) {
+                Ok(image) => image,
+                Err(skip) => {
+                    let list = match skip {
+                        images::DocxImageSkip::Outside => &mut outside,
+                        images::DocxImageSkip::TooLarge => &mut too_large,
+                    };
+                    let path = latex_path.trim().to_string();
+                    if !list.contains(&path) {
+                        list.push(path);
+                    }
+                    None
+                }
+            }
+        };
+        let search_paths = dirs.search_paths();
+        let mut progress = |done: usize, total: usize| {
+            let _ = progress_app.emit_to(
+                progress_window.as_str(),
+                "docx-progress",
+                serde_json::json!({ "done": done, "total": total }),
+            );
+        };
+        let mut render = |blocks: &[String]| {
+            preview::render_blocks_png(
+                &preamble,
+                blocks,
+                root.as_deref(),
+                &search_paths,
+                &config,
+                &mut progress,
+                &|| docx_cancelled(&progress_window),
+            )
+            .into_iter()
+                .map(|image| {
+                    image.map(|image| core::docx::LoadedImage {
+                        bytes: image.png,
+                        extension: "png".into(),
+                        width_emu: (image.width_pt * 12_700.0) as u64,
+                        height_emu: (image.height_pt * 12_700.0) as u64,
+                    })
+                })
+                .collect()
+        };
+        let result = core::docx::export_docx(
+            &document,
+            &core::docx::DocxSources {
+                settings: &settings,
+                custom_preamble: custom_preamble.as_deref(),
+                bibliography: bibliography.as_deref(),
+                options,
+            },
+            &mut load_image,
+            &mut render,
+        )?;
+        if docx_cancelled(&progress_window) {
+            return Err(EXPORT_CANCELLED.to_string());
+        }
+        files::write_bytes_atomic(Path::new(&path), &result.bytes)?;
+        let mut warnings = result.warnings;
+        if !outside.is_empty() {
+            warnings.push(format!(
+                "Bilder außerhalb des Projektordners nicht übernommen (bitte in den Projektordner kopieren): {}",
+                outside.join(", ")
+            ));
+        }
+        if !too_large.is_empty() {
+            warnings.push(format!(
+                "Bilder größer als 64 MB nicht übernommen: {}",
+                too_large.join(", ")
+            ));
+        }
+        Ok(warnings)
+    })
+    .await
+}
+
 /// Vergleich zweier Fassungen (Zeilen, geänderte Zeilen wortweise).
 #[tauri::command]
 async fn compare_texts(old: String, new: String) -> Result<core::diff::TextDiff, String> {
@@ -654,12 +1292,24 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Startet `exe` neu und beendet diese Instanz (nach kurzer Pause, damit die Antwort ankommt).
+/// `--neustart=<pid>`: die neue Instanz wartet auf das Ende dieser, bevor sie Single-Instance
+/// übernimmt – sonst übergäbe sie sich an die (noch laufende) alte und endete sofort.
 fn restart_into(app: &AppHandle, exe: PathBuf) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(400));
-        if std::process::Command::new(&exe).spawn().is_ok() {
+        // Add-on-Prozesse vor dem Start der neuen Instanz beenden (eine laufende Add-on-EXE würde ein
+        // Update des Add-ons sperren; die neue Instanz startet sie wieder). Plan R1, A.6.3.
+        addon_runtime::app::shutdown_all();
+        if std::process::Command::new(&exe)
+            .arg(launch::restart_argument())
+            .spawn()
+            .is_ok()
+        {
             app.exit(0);
+        } else {
+            // Neue Instanz startet nicht: diese läuft weiter, also auch ihre Add-ons
+            addon_runtime::app::resume(&app);
         }
     });
 }
@@ -697,22 +1347,24 @@ async fn setup_set_autostart(app: AppHandle, enabled: bool) -> Result<(), String
 async fn setup_uninstall(app: AppHandle) -> Result<(), String> {
     let dir = data_dir(&app)?;
     let cache = cache_dir_root(&app);
-    blocking(move || setup::uninstall(&dir, &cache)).await?;
+    let resume = app.clone();
+    blocking(move || {
+        // Add-on-Prozesse vorher beenden (sie liegen im Datenordner und hielten Dateien offen).
+        addon_runtime::app::shutdown_all();
+        let result = setup::uninstall(&dir, &cache);
+        if result.is_err() {
+            // Deinstallation gescheitert: die App läuft weiter, ihre Add-ons auch
+            addon_runtime::app::resume(&resume);
+        }
+        result
+    })
+    .await?;
     let handle = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(400));
         handle.exit(0);
     });
     Ok(())
-}
-
-/// Beim Start übergebene Dateien (Doppelklick auf `.vtxaddon`, `.visutex` …) – einmalig.
-#[tauri::command]
-fn startup_files() -> Vec<String> {
-    launch::take()
-        .into_iter()
-        .map(|path| path.display().to_string())
-        .collect()
 }
 
 /// Gespeicherte Datei teilen (Windows: Teilen-Fenster, Linux: E-Mail mit Anhang).
@@ -729,7 +1381,9 @@ async fn update_check() -> Result<updates::UpdateInfo, String> {
 /// Neue Version laden, Programmdatei ersetzen und neu starten. Fortschritt als Ereignis
 /// `update-progress` ({ loaded, total }).
 #[tauri::command]
-async fn update_install(app: AppHandle, asset: updates::UpdateAsset) -> Result<(), String> {
+async fn update_install(app: AppHandle, name: String) -> Result<(), String> {
+    // URL, Größe und Prüfsumme kommen aus der letzten Update-Prüfung, nicht von der Oberfläche
+    let asset = updates::checked_asset(&name)?;
     let work = cache_dir_root(&app).join("update");
     let emitter = app.clone();
     let restart = blocking(move || {
@@ -760,6 +1414,40 @@ async fn update_install(app: AppHandle, asset: updates::UpdateAsset) -> Result<(
     Ok(())
 }
 
+/// deb/rpm: Paket laden, prüfen und im Download-Ordner ablegen (Fortschritt wie bei
+/// `update_install`); installiert wird nicht – das übernimmt die Softwareverwaltung.
+#[tauri::command]
+async fn update_download_package(
+    app: AppHandle,
+    name: String,
+) -> Result<updates::PackageDownload, String> {
+    let asset = updates::checked_asset(&name)?;
+    let work = cache_dir_root(&app).join("update");
+    blocking(move || {
+        let mut last = 0u64;
+        updates::download_package(&asset, &work, &mut |loaded, total| {
+            if loaded - last >= 1 << 20 || loaded == total {
+                last = loaded;
+                let _ = app.emit(
+                    "update-progress",
+                    serde_json::json!({ "loaded": loaded, "total": total }),
+                );
+            }
+        })
+    })
+    .await
+}
+
+/// Das zuletzt heruntergeladene Paket der Softwareverwaltung übergeben (`xdg-open`).
+#[tauri::command]
+async fn update_open_package(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let path = updates::last_package().ok_or("Kein heruntergeladenes Paket vorhanden.")?;
+    app.opener()
+        .open_path(path.display().to_string(), None::<&str>)
+        .map_err(|error| format!("Paket konnte nicht geöffnet werden: {error}"))
+}
+
 /// Symbole des Skizzier-Werkzeugs (SVG), beim Bauen eingebettet (≈ 0,5 MB). Bewusst keine
 /// Datei neben dem Programm: eine dort liegengebliebene ältere Fassung passte nicht mehr zum Katalog.
 const EMBEDDED_SKETCH_SYMBOLS: &str = include_str!("../resources/sketch-symbols.json");
@@ -774,6 +1462,134 @@ async fn sketch_catalog() -> Result<core::sketch_catalog::Catalog, String> {
     }
     let catalog = blocking(|| core::sketch_catalog::build_catalog(EMBEDDED_SKETCH_SYMBOLS)).await?;
     Ok(CATALOG.get_or_init(|| catalog).clone())
+}
+
+/// Signaturen (Präambel, Katalog, Nutzung, Add-ons) für die Bedienelemente unbekannter Befehle.
+/// Add-on-Befehle (`latexCommands`, R4-j) kommen aus den eingeschalteten Add-ons; `addon_ids` (nicht leer)
+/// beschränkt auf diese.
+#[tauri::command]
+async fn command_signatures(
+    app: AppHandle,
+    preamble: String,
+    document: Option<Value>,
+    addon_ids: Option<Vec<String>>,
+) -> Result<Vec<core::signatures::Signature>, String> {
+    blocking(move || {
+        let wanted = addon_ids.filter(|ids| !ids.is_empty());
+        let addon: Vec<core::signatures::Signature> = addon_dirs(&app)
+            .map(|dirs| dirs.list())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|addon| addon.enabled)
+            .filter(|addon| {
+                wanted
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(&addon.manifest.id))
+            })
+            .flat_map(|addon| {
+                core::signatures::addon_signatures(
+                    &addon.manifest.latex_commands,
+                    &addon.manifest.name,
+                )
+            })
+            .collect();
+        Ok(core::signatures::all_signatures(
+            &preamble,
+            &document.unwrap_or(Value::Null),
+            addon,
+        ))
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ParsedInvocation {
+    signature: core::signatures::Signature,
+    invocation: core::signatures::Invocation,
+}
+
+/// Zerlegt den Code eines `rawLatexInline`/`rawLatexBlock` in Argument-Spannen (Name aus dem
+/// Code). `None`, wenn die Form nicht zerlegbar ist – dann bleibt der Code-Dialog.
+#[tauri::command]
+async fn parse_invocation(
+    latex: String,
+    preamble: String,
+    document: Option<Value>,
+) -> Result<Option<ParsedInvocation>, String> {
+    blocking(move || {
+        let signatures = core::signatures::all_signatures(
+            &preamble,
+            &document.unwrap_or(Value::Null),
+            Vec::new(),
+        );
+        Ok(
+            core::signatures::parse_with(&latex, &signatures).map(|(signature, invocation)| {
+                ParsedInvocation {
+                    signature,
+                    invocation,
+                }
+            }),
+        )
+    })
+    .await
+}
+
+/// Ersetzt nur die geänderten Argumente eines Aufrufs (der Rest bleibt zeichengleich).
+#[tauri::command]
+async fn replace_args(
+    latex: String,
+    preamble: String,
+    document: Option<Value>,
+    changes: Vec<core::signatures::ArgChange>,
+) -> Result<String, String> {
+    blocking(move || {
+        let signatures = core::signatures::all_signatures(
+            &preamble,
+            &document.unwrap_or(Value::Null),
+            Vec::new(),
+        );
+        let (signature, invocation) = core::signatures::parse_with(&latex, &signatures)
+            .ok_or_else(|| "Dieser Befehl lässt sich nicht in Felder zerlegen.".to_string())?;
+        core::signatures::replace_args(&latex, &invocation, &signature, &changes)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PatchedBlock {
+    block: Value,
+    /// `false`: nicht geflickt (kein Original, mehrfach vorhanden …) – normaler Neuaufbau
+    patched: bool,
+}
+
+/// „Original flicken“: ersetzt `old_fragment` im Originalcode des bearbeiteten Blocks
+/// `document.content[block_index]` durch `new_fragment` und setzt den Fingerabdruck neu, damit
+/// der Export nur diese Stelle ändert. `document` ist das ganze Dokument im bearbeiteten Zustand
+/// (Vorlauf wie beim Export).
+#[tauri::command]
+async fn patch_block_source(
+    document: Value,
+    block_index: usize,
+    old_fragment: String,
+    new_fragment: String,
+    settings: Value,
+    custom_preamble: Option<String>,
+) -> Result<PatchedBlock, String> {
+    blocking(move || {
+        let settings = DocumentSettings::from_value(&settings);
+        let (block, patched) = core::export::patch_block_source(
+            &document,
+            block_index,
+            &old_fragment,
+            &new_fragment,
+            &settings,
+            custom_preamble.as_deref(),
+        );
+        Ok(PatchedBlock { block, patched })
+    })
+    .await
 }
 
 /// Eigene Makros einer Präambel (für die Anzeige im Editor).
@@ -795,6 +1611,7 @@ async fn review_document(
     project_root: Option<String>,
     bibliography: String,
     compile: Option<core::review::CompileInfo>,
+    language: Option<String>,
 ) -> Result<Vec<core::review::Finding>, String> {
     let root = project_root_opt(&project_root);
     blocking(move || {
@@ -816,11 +1633,27 @@ async fn review_document(
                         .any(|extension| base.with_extension(extension).is_file())
             }
         };
+        let image_size = |path: &str| {
+            let root = root.as_ref()?;
+            let file = images::resolve_in_project(root, path)?;
+            ["", "png", "jpg", "jpeg"].iter().find_map(|extension| {
+                let file = if extension.is_empty() {
+                    file.clone()
+                } else {
+                    file.with_extension(extension)
+                };
+                // nur innerhalb des Projekts, nur der Kopf der Datei wird gelesen
+                pathguard::relative_inside(root, &file)?;
+                image::image_dimensions(&file).ok()
+            })
+        };
         let mut findings = core::review::review(&core::review::ReviewInput {
             document: &document,
             bibliography: source.as_deref(),
             file_exists: &file_exists,
+            image_size: &image_size,
             compile: compile.as_ref(),
+            language: language.as_deref(),
         });
         // Literaturdatei gewählt, aber nicht vorhanden – statt „keine Literaturdatei gewählt“
         if !bibliography.is_empty() && source.is_none() {
@@ -864,28 +1697,99 @@ struct CompileResult {
     missing_files: Vec<String>,
     /// Überlange Zeilen und zu volle Seiten (für den Abgabe-Check)
     layout_issues: Vec<core::review::LayoutIssue>,
+    /// Fingerabdruck je Seite: gleiche Seiten muss die Vorschau nicht neu zeichnen (R3-8)
+    page_fingerprints: Vec<String>,
 }
 
 #[tauri::command]
 async fn compile_document(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     latex: String,
     project_root: Option<String>,
     assets: Vec<EmbeddedAsset>,
     allow_online: bool,
 ) -> Result<CompileResult, CompileFailure> {
-    let fail = |message: String| CompileFailure {
-        message,
-        messages: Vec::new(),
-        log: String::new(),
-        missing_files: Vec::new(),
-    };
+    // F5 ersetzt einen laufenden Live-Lauf desselben Fensters; eigene Marke, damit Schließen des
+    // Fensters auch F5 abbricht (Review N3)
+    tex_worker::cancel_live(window.label());
+    let owner = format!("{}#f5", window.label());
+    compile_document_run(
+        app,
+        window,
+        state,
+        latex,
+        project_root,
+        assets,
+        allow_online,
+        (owner, 0),
+    )
+    .await
+}
+
+/// Live-Setzen (R3-7): wie `compile_document`, bricht aber den vorigen Live-Lauf des Fensters ab;
+/// ein abgebrochener Lauf endet mit `cancelled: true`.
+#[tauri::command]
+async fn live_compile(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    latex: String,
+    project_root: Option<String>,
+    assets: Vec<EmbeddedAsset>,
+    allow_online: bool,
+    seq: u64,
+) -> Result<CompileResult, CompileFailure> {
+    // `seq`: Laufnummer der Oberfläche – ein zu spät eintreffender älterer Lauf bricht den neueren
+    // nicht ab (Review M3)
+    let owner = window.label().to_string();
+    compile_document_run(
+        app,
+        window,
+        state,
+        latex,
+        project_root,
+        assets,
+        allow_online,
+        (owner, seq),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn compile_document_run(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    latex: String,
+    project_root: Option<String>,
+    assets: Vec<EmbeddedAsset>,
+    allow_online: bool,
+    (owner, seq): (String, u64),
+) -> Result<CompileResult, CompileFailure> {
+    let fail = |message: String| CompileFailure::simple(message);
     let config = bundle_config(&app, allow_online).map_err(fail)?;
     let root = ensure_project_root(&project_root).map_err(fail)?;
+    // Ungespeichertes Dokument mit eingebetteten Bildern (z. B. aus der Zwischenablage): die Bilder
+    // brauchen einen Ordner, sonst erschienen nur Platzhalter.
+    let root = match root {
+        None if !assets.is_empty() => Some(unsaved_root(window.label()).map_err(fail)?),
+        other => other,
+    };
     let search_paths = addon_dirs(&app).map_err(fail)?.search_paths();
+    // Abbruchmarke erst nach den fehlbaren Schritten (kein liegengebliebener Eintrag, Review N8)
+    let token = tex_worker::begin_live(&owner, seq);
+    if token.is_cancelled() {
+        return Err(CompileFailure::cancelled());
+    }
     let handle = app.clone();
+    // Fortschritt und PDF gehören dem auslösenden Fenster
+    let label = window.label().to_string();
+    let progress_label = label.clone();
     let started = std::time::Instant::now();
+    let run_token = token.clone();
+    let window_label = label.clone();
     let output = tauri::async_runtime::spawn_blocking(move || {
         if let Some(root) = &root {
             files::write_assets(root, &assets).map_err(fail)?;
@@ -905,28 +1809,51 @@ async fn compile_document(
                 )));
             }
         }
-        let latex = format!("{}{latex}", fonts::hint_prefix(&latex));
+        let engine_latex = format!("{}{latex}", fonts::hint_prefix(&latex));
         let mut progress = |text: &str| {
-            let _ = handle.emit("compile-progress", text.to_string());
+            let _ = handle.emit_to(
+                progress_label.as_str(),
+                "compile-progress",
+                text.to_string(),
+            );
         };
-        let output = compile::compile(
+        // Setz-Dienst (R3-6) mit vorkompilierter Präambel (R3-3, nur geprüft) und Hilfsdateien
+        let mut output = compile::compile_document(
             CompileRequest {
-                latex,
+                latex: engine_latex.clone(),
                 project_root: root,
                 extra_search_paths: search_paths,
             },
             &config,
             &mut progress,
-        )?;
+            Some(&run_token),
+        )
+        .map_err(|mut failure| {
+            core::texlog::locate_columns(&mut failure.messages, &engine_latex, &latex);
+            failure
+        })?;
+        core::texlog::locate_columns(&mut output.messages, &engine_latex, &latex);
         let layout_issues = core::review::layout_issues(&output.log);
         let mut stored = pdf::load(output.pdf).map_err(fail)?;
         stored.synctex = output.synctex.as_deref().map(core::synctex::parse);
-        Ok::<_, CompileFailure>((stored, output.messages, output.missing_files, layout_issues))
+        let fingerprints = pdf::page_fingerprints(&stored);
+        Ok::<_, CompileFailure>((
+            stored,
+            output.messages,
+            output.missing_files,
+            layout_issues,
+            fingerprints,
+        ))
     })
     .await
-    .map_err(|error| fail(format!("Interner Fehler: {error}")))??;
-    let (stored, messages, missing_files, layout_issues) = output;
-    let (pdf_id, pages) = state.pdfs.insert(stored);
+    .map_err(|error| fail(format!("Interner Fehler: {error}")));
+    tex_worker::end_live(&owner, &token);
+    let (stored, messages, missing_files, layout_issues, page_fingerprints) = output??;
+    // Fenster inzwischen geschlossen: kein PDF für ein geschlossenes Fenster ablegen (Review N3)
+    if token.is_cancelled() || app.get_webview_window(&window_label).is_none() {
+        return Err(CompileFailure::cancelled());
+    }
+    let (pdf_id, pages) = state.pdfs.insert(&label, stored);
     Ok(CompileResult {
         pdf_id,
         pages,
@@ -934,6 +1861,7 @@ async fn compile_document(
         duration_ms: started.elapsed().as_millis() as u64,
         missing_files,
         layout_issues,
+        page_fingerprints,
     })
 }
 
@@ -966,6 +1894,72 @@ async fn synctex_to_pdf(
         .synctex
         .as_ref()
         .and_then(|sync| sync.pdf_for_line(line)))
+}
+
+/// PDF-Notizen (R2.3) aus einer vom Nutzer gewählten Datei lesen (nur dieser Pfad wird gelesen).
+/// Fremde PDFs werden im Kindprozess ausgewertet (Review M6): ein Absturz oder eine Endlosschleife
+/// im Parser beendet nicht die App.
+#[tauri::command]
+async fn pdf_notes_read(path: String) -> Result<pdf_worker::PdfNotesFile, String> {
+    blocking(move || pdf_worker::read(&path)).await
+}
+
+#[derive(serde::Deserialize)]
+struct NoteAnchor {
+    page: usize,
+    x: f32,
+    y: f32,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NoteLocation {
+    /// Zeile im kompilierten Dokument (SyncTeX)
+    line: Option<u32>,
+    /// exact (Seite gleich) | approximate (Seite weicht ab) | none (keine Zuordnung)
+    quality: &'static str,
+}
+
+/// Ordnet Notizen über SyncTeX der aktuellen Kompilierung zu; Seiten mit anderem Fingerabdruck
+/// (ältere Fassung) gelten nur als ungefähr.
+#[tauri::command]
+async fn pdf_notes_locate(
+    state: State<'_, AppState>,
+    pdf_id: u64,
+    fingerprints: Vec<String>,
+    anchors: Vec<NoteAnchor>,
+) -> Result<Vec<NoteLocation>, String> {
+    let stored = state.pdfs.get(pdf_id)?;
+    blocking(move || {
+        let current = pdf::page_fingerprints(&stored);
+        let Some(sync) = stored.synctex.as_ref() else {
+            return Ok(anchors
+                .iter()
+                .map(|_| NoteLocation {
+                    line: None,
+                    quality: "none",
+                })
+                .collect());
+        };
+        Ok(anchors
+            .iter()
+            .take(core::pdf_notes::MAX_NOTES)
+            .map(|anchor| {
+                let line = sync.line_at(anchor.page, anchor.x, anchor.y);
+                let same = fingerprints.get(anchor.page).is_some()
+                    && fingerprints.get(anchor.page) == current.get(anchor.page);
+                NoteLocation {
+                    line,
+                    quality: match (line, same) {
+                        (None, _) => "none",
+                        (Some(_), true) => "exact",
+                        (Some(_), false) => "approximate",
+                    },
+                }
+            })
+            .collect())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1094,12 +2088,12 @@ async fn resolve_image(
     blocking(move || {
         let root = PathBuf::from(project_root);
         let resolved = preview::resolve_image(&root, &path, preamble.as_deref().unwrap_or(""));
-        // Bilder in Unterordnern bzw. per \graphicspath auch für das Asset-Protokoll freigeben
-        if let Some(file) = &resolved.file {
-            if let Some(parent) = Path::new(file).parent() {
-                if parent.starts_with(&root) {
-                    allow_asset_directory(&handle, parent);
-                }
+        // Bilder in Unterordnern bzw. per \graphicspath auch für das Asset-Protokoll freigeben –
+        // nur, wenn die Datei nach `canonicalize` im Projektordner liegt (`relative` ist dann der
+        // bereinigte Pfad darin; textlich `projekt/../..` zählt nicht)
+        if let Some(relative) = &resolved.relative {
+            if let Some(parent) = root.join(relative).parent() {
+                allow_asset_directory(&handle, parent);
             }
         }
         Ok(resolved)
@@ -1123,6 +2117,10 @@ struct OpenedProject {
     missing_files: Vec<String>,
     stamp: Option<FileStamp>,
     temporary: bool,
+    /// Per `\input`/`\include` eingebundene Teildateien (relativ zum Projektordner)
+    included_files: Vec<String>,
+    /// Teildatei ohne Präambel (`core::partial_file`): beim Speichern nur den Inhalt schreiben
+    partial: bool,
 }
 
 fn finish_opened(
@@ -1149,6 +2147,8 @@ fn finish_opened(
         warnings: loaded.warnings,
         missing_files,
         temporary,
+        included_files: Vec::new(),
+        partial: false,
     })
 }
 
@@ -1223,14 +2223,18 @@ async fn load_project(app: AppHandle, path: String) -> Result<OpenedProject, Str
             // Speichern werden die Teildateien wieder getrennt geschrieben).
             let expanded = core::includes::expand(&text, &root);
             let text = expanded.latex;
+            let partial = core::partial_file::is_partial_source(&text);
             let mut settings = DocumentSettings::default();
             let imported = import_core(&text, &settings);
             let mut merged = serde_json::to_value(&settings).map_err(|error| error.to_string())?;
             merge_json(&mut merged, &imported.settings_patch);
             settings = DocumentSettings::from_value(&merged);
+            settings.after_document = text_after_document(&imported.postamble);
+            (settings.body_start, settings.body_end) = core::export::body_margins(&text);
             let mut project = Project::new(settings, imported.doc);
             project.custom_preamble = imported.preamble.map(|text| text.trim_end().to_string());
             project.code = Some(text.clone());
+            let included_files = expanded.files.clone();
             let mut warnings = imported.warnings;
             warnings.extend(expanded.warnings);
             if !expanded.files.is_empty() {
@@ -1255,7 +2259,10 @@ async fn load_project(app: AppHandle, path: String) -> Result<OpenedProject, Str
                 warnings,
                 migrated: false,
             };
-            return finish_opened(&handle, loaded, root, Some(path), "tex", false);
+            let mut opened = finish_opened(&handle, loaded, root, Some(path), "tex", false)?;
+            opened.included_files = included_files;
+            opened.partial = partial;
+            return Ok(opened);
         }
         let loaded = project::parse_project(&text)?;
         finish_opened(&handle, loaded, root, Some(path), "visutex", false)
@@ -1274,6 +2281,8 @@ struct SavedFile {
     version: Option<history::VersionInfo>,
     /// Version konnte nicht angelegt werden (Speichern selbst hat geklappt)
     version_error: Option<String>,
+    /// .tex wurde als UTF-8 gespeichert, weil die ursprüngliche Kodierung ein Zeichen nicht kennt
+    encoding_changed: bool,
 }
 
 /// Versionsverlauf beim Speichern einer Projektdatei.
@@ -1383,6 +2392,7 @@ async fn save_project(
                 missing_files,
                 version,
                 version_error,
+                encoding_changed: false,
             });
         }
         let mut missing_files = Vec::new();
@@ -1402,6 +2412,7 @@ async fn save_project(
             missing_files,
             version: None,
             version_error: None,
+            encoding_changed: false,
         })
     })
     .await
@@ -1468,6 +2479,7 @@ async fn export_tex(
             }
         }
         files::write_text_atomic(&path, &main)?;
+        let encoding_changed = files::take_encoding_notice(&path);
         allow_asset_directory(&handle, &root);
         Ok(SavedFile {
             root: root.display().to_string(),
@@ -1476,6 +2488,7 @@ async fn export_tex(
             missing_files,
             version: None,
             version_error: None,
+            encoding_changed,
         })
     })
     .await
@@ -1489,6 +2502,35 @@ async fn slides_to_latex(
     deck: core::slides::SlideDeck,
 ) -> Result<core::slides::SlidesLatex, String> {
     blocking(move || Ok(core::slides::deck_to_latex(&deck))).await
+}
+
+/// SVG-Datei als TikZ-Zeichnung (F26).
+#[tauri::command]
+async fn svg_to_tikz(path: String) -> Result<core::svg_tikz::TikzDrawing, String> {
+    blocking(move || {
+        let bytes =
+            crate::pathguard::read_limited(Path::new(&path), core::svg::MAX_SVG_BYTES as u64)?;
+        core::svg_tikz::convert(&bytes)
+    })
+    .await
+}
+
+/// Ist `path` ein Beamer-Dokument mit Folien? Dann als Präsentation (wörtlich erhalten, siehe `core::beamer`).
+#[tauri::command]
+async fn beamer_probe(path: String) -> Result<Option<core::slides::SlideDeck>, String> {
+    blocking(move || {
+        let text = files::read_text(Path::new(&path))?;
+        if !core::beamer::is_beamer(&text) {
+            return Ok(None);
+        }
+        let dir = Path::new(&path)
+            .parent()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default();
+        // Ohne Folien (nur Rahmen-Makros o. Ä.) bleibt es ein gewöhnliches Dokument
+        Ok(core::beamer::import(&text, &dir).ok())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1522,27 +2564,51 @@ async fn slides_save(
 #[tauri::command]
 async fn slides_compile(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     deck: core::slides::SlideDeck,
     allow_online: bool,
 ) -> Result<CompileResult, CompileFailure> {
+    let source_dir = deck.beamer.as_ref().map(|source| source.source_dir.clone());
     let exported = blocking(move || Ok(core::slides::deck_to_latex(&deck)))
         .await
-        .map_err(|message| CompileFailure {
-            message,
-            messages: Vec::new(),
-            log: String::new(),
-            missing_files: Vec::new(),
-        })?;
-    let root = std::env::temp_dir().join("visutex-folien");
+        .map_err(CompileFailure::simple)?;
+    // Je Fenster ein eigener Arbeitsordner (zwei Fenster kompilieren sonst in dieselben Dateien)
+    // Geöffnetes Beamer-Dokument: im Ordner der Originaldatei setzen (relative Bilder und Dateien)
+    let root = match source_dir.filter(|dir| Path::new(dir).is_dir()) {
+        Some(dir) => PathBuf::from(dir),
+        None => slides_work_dir(window.label()),
+    };
     compile_document(
         app,
+        window,
         state,
         exported.latex,
         Some(root.display().to_string()),
         exported.assets,
         allow_online,
     )
+    .await
+}
+
+/// Handzettel als PDF speichern (`per_page`: 1, 2, 4 oder 6 Folien je Seite).
+#[tauri::command]
+async fn slides_handout(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    deck: core::slides::SlideDeck,
+    per_page: u8,
+    notes: bool,
+    path: String,
+    allow_online: bool,
+) -> Result<(), String> {
+    let config = bundle_config(&app, allow_online)?;
+    let search = addon_dirs(&app)?.search_paths();
+    let work = slides_work_dir(window.label()).join("handzettel");
+    blocking(move || {
+        let pdf = handout::build(&deck, per_page, notes, &work, search, &config)?;
+        files::write_bytes_atomic(Path::new(&path), &pdf)
+    })
     .await
 }
 
@@ -1717,7 +2783,15 @@ async fn addons_install(
     path: String,
 ) -> Result<core::addon::AddonManifest, String> {
     let dirs = addon_dirs(&app)?;
-    blocking(move || dirs.install(Path::new(&path))).await
+    blocking(move || {
+        // Ein Update beendet den alten Prozess vor dem Ersetzen (Hook in addons.rs); danach wieder
+        // angleichen – auch wenn die Installation scheiterte.
+        let result = dirs.install(Path::new(&path));
+        let id = result.as_ref().ok().map(|manifest| manifest.id.clone());
+        addon_runtime::app::after_install(&dirs, id.as_deref());
+        result
+    })
+    .await
 }
 
 /// Add-on-Datei, ZIP oder Ordner prüfen, ohne zu installieren (Sicherheitsabfrage).
@@ -1747,13 +2821,26 @@ async fn addons_open_folder(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn addons_remove(app: AppHandle, id: String) -> Result<(), String> {
     let dirs = addon_dirs(&app)?;
-    blocking(move || dirs.remove(&id)).await
+    blocking(move || {
+        let result = dirs.remove(&id);
+        if result.is_err() {
+            addon_runtime::app::sync(&dirs, &id);
+        }
+        result
+    })
+    .await
 }
 
 #[tauri::command]
 async fn addons_set_enabled(app: AppHandle, id: String, enabled: bool) -> Result<(), String> {
     let dirs = addon_dirs(&app)?;
-    blocking(move || dirs.set_enabled(&id, enabled)).await
+    blocking(move || {
+        dirs.set_enabled(&id, enabled)?;
+        // Code-Teil folgt dem Schalter (Prozess starten/beenden, AD-4).
+        addon_runtime::app::sync(&dirs, &id);
+        Ok(())
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -1814,6 +2901,34 @@ async fn templates_list(app: AppHandle) -> Result<Vec<templates::TemplateInfo>, 
 
 // ---------------------------------------------------------------- Start
 
+/// Temporärer Arbeitsordner für das Kompilieren der Präsentation eines Fensters.
+fn slides_work_dir(label: &str) -> PathBuf {
+    let safe: String = label
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    // benutzereigen (Review M2)
+    tex_worker::private_dir_or_unique("visutex-folien").join(safe)
+}
+
+/// Ein Fenster wurde geschlossen: seine PDFs und Folien-Arbeitsdateien freigeben.
+fn window_closed(app: &AppHandle, label: &str) {
+    addon_runtime::host::window_closed(label);
+    tex_worker::cancel_live(label);
+    tex_worker::cancel_live(&format!("{label}#f5"));
+    app.state::<AppState>().pdfs.remove_window(label);
+    let dir = slides_work_dir(label);
+    std::thread::spawn(move || {
+        let _ = std::fs::remove_dir_all(dir);
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// Start ohne eingebettete Dateien (Entwicklung): Bundle und Add-ons aus `resources/`.
 pub fn run() {
@@ -1829,14 +2944,40 @@ pub fn run_with(assets: embedded::EmbeddedAssets) {
     setup::cleanup_leftovers();
     // Fontconfig für die eingebaute TeX-Engine einrichten (vor allen weiteren Threads).
     fonts::configure_fontconfig();
+    // Setz-Dienst (R3-6): das Dokument setzt ein Kindprozess dieser EXE (`--tex-dienst`)
+    if let Ok(exe) = std::env::current_exe() {
+        tex_worker::enable(exe);
+        std::thread::spawn(tex_worker::clean_stale_dirs);
+    }
     // Schriftliste im Hintergrund aufbauen (erste Kompilierung wird dadurch schneller).
     std::thread::spawn(|| {
         let _ = fonts::installed_families();
     });
-    tauri::Builder::default()
+    // Single-Instance (F41) als erstes Plugin: eine zweite Instanz reicht ihre Dateien an diese
+    // weiter und beendet sich. Nicht bei `--uninstall`; nach einem Neustart erst, wenn die alte
+    // Instanz beendet ist (`--neustart=<pid>`); in Debug-Builds nur mit `VISUTEX_EINZELINSTANZ=1`.
+    let single_instance = match launch::single_instance_for_this_process() {
+        launch::SingleInstance::Off => false,
+        launch::SingleInstance::On => true,
+        launch::SingleInstance::AfterExitOf(pid) => launch::wait_for_exit(pid),
+    };
+    let mut builder = tauri::Builder::default();
+    if single_instance {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            fenster::handle_forwarded(app, argv, cwd)
+        }));
+    }
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .manage(fenster::Registry::default())
+        .on_window_event(|window, event| {
+            fenster::on_window_event(window, event);
+            if let tauri::WindowEvent::Destroyed = event {
+                window_closed(window.app_handle(), window.label());
+            }
+        })
         .setup(|app| {
             // nach einem Update: Versionsnummer unter „Apps“ nachziehen (im Hintergrund)
             let handle = app.handle().clone();
@@ -1845,24 +2986,56 @@ pub fn run_with(assets: embedded::EmbeddedAssets) {
                     setup::refresh_after_update(&dir);
                 }
             });
+            // Add-ons mit Code: Supervisor der App; aktivierte starten ≈ 2 s nach dem ersten Fenster.
+            // Nach einem Absturz liegengebliebene Zwischenordner der Add-on-Installation aufräumen
+            if let Ok(dirs) = addon_dirs(app.handle()) {
+                dirs.recover_leftovers();
+            }
+            addon_runtime::app::init(app.handle());
+            addon_runtime::host::install(app.handle());
+            addon_runtime::app::schedule_autostart(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
             export_document,
+            partial_file_text,
             import_latex,
             code_to_document,
+            cursor_to_code,
+            cursor_to_block,
             preamble_macros,
+            command_signatures,
+            parse_invocation,
+            replace_args,
+            patch_block_source,
             sketch_to_latex,
             slides_to_latex,
+            beamer_probe,
+            svg_to_tikz,
             slides_load,
             slides_save,
             slides_read_image,
+            slides_handout,
             slides_compile,
             sketch_from_code,
             chart_to_latex,
             chart_from_code,
             chart_parse_table,
+            bib_search,
+            bib_report,
+            export_web,
+            serial_export,
+            serial_cancel,
+            spell_check,
+            spell_suggest,
+            spell_add_word,
+            spell_add_dictionary,
+            data_link_file,
+            data_inspect,
+            data_extract,
+            data_links_status,
+            data_refresh_from_original,
             history_list,
             history_snapshot,
             history_read,
@@ -1870,6 +3043,9 @@ pub fn run_with(assets: embedded::EmbeddedAssets) {
             history_location,
             project_copy,
             export_latex_zip,
+            import_docx,
+            export_docx,
+            cancel_docx_export,
             history_rename,
             history_delete,
             compare_texts,
@@ -1881,16 +3057,27 @@ pub fn run_with(assets: embedded::EmbeddedAssets) {
             setup_uninstall,
             update_check,
             update_install,
+            update_download_package,
+            update_open_package,
             share_file,
-            startup_files,
+            fenster::startup_files,
+            fenster::window_report,
+            fenster::open_documents,
+            fenster::window_new,
+            fenster::windows_list,
+            fenster::window_focus,
+            fenster::windows_side_by_side,
             analyze_document,
             check_resources,
             compile_document,
+            live_compile,
             render_pdf_page,
             render_pdf_page_svg,
             review_document,
             synctex_to_source,
             synctex_to_pdf,
+            pdf_notes_read,
+            pdf_notes_locate,
             save_pdf,
             render_tikz,
             render_latex_previews,
@@ -1914,6 +3101,29 @@ pub fn run_with(assets: embedded::EmbeddedAssets) {
             addons_install,
             addons_remove,
             addons_set_enabled,
+            addons::addons_set_code_enabled,
+            addons::addons_remove_with_data,
+            addon_runtime::bridge::addon_respond,
+            addon_runtime::bridge::addon_cancel,
+            addon_runtime::bridge::addon_host_ready,
+            addon_runtime::bridge::addon_dev_request,
+            addon_runtime::app::addons_runtime_status,
+            addon_runtime::app::addons_restart,
+            addon_runtime::app::addons_log,
+            addon_runtime::app::addons_stop,
+            addon_runtime::host::addons_cancel_command,
+            addon_runtime::host::addons_dynamic_commands,
+            addons::addons_set_dev_mode,
+            addons::addons_open_data_folder,
+            addons::addons_open_log_folder,
+            addon_runtime::host::addon_emit_event,
+            addon_runtime::host::addons_set_app_prefs,
+            addon_runtime::host::addon_window_view,
+            addon_runtime::host::addon_ui_items,
+            addon_runtime::host::addon_status_click,
+            addon_runtime::host::addons_run_command,
+            addon_runtime::host::addons_settings_get,
+            addon_runtime::host::addons_settings_set,
             addons_save,
             addons_export,
             addons_icon_preview,
@@ -1924,6 +3134,13 @@ pub fn run_with(assets: embedded::EmbeddedAssets) {
             set_tex_options,
             system_check,
         ])
-        .run(tauri::generate_context!())
-        .expect("VisuTeX konnte nicht gestartet werden");
+        .build(tauri::generate_context!())
+        .expect("VisuTeX konnte nicht gestartet werden")
+        .run(|_app, event| {
+            // App-Ende (letztes Fenster zu, `exit`, Update): Add-on-Prozesse geordnet beenden
+            // (`shutdown`, ≈ 3 s, danach Prozessbaum). Job-Objekt/PDEATHSIG sind die zweite Sicherung.
+            if let tauri::RunEvent::Exit = event {
+                addon_runtime::app::shutdown_all();
+            }
+        });
 }

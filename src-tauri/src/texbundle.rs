@@ -83,6 +83,224 @@ impl Bundle for CompositeBundle {
     }
 }
 
+/// Merkt sich die TFM-Schriften eines Laufs (R3-4) und liefert daraus eine gekürzte `pdftex.map`.
+///
+/// xdvipdfmx liest bei jedem Lauf die ganze `pdftex.map` (4,4 MB, ≈ 38 000 Zeilen, ≈ 0,65 s);
+/// ein XeTeX-Dokument braucht nur die Zeilen seiner wenigen TFM-/Type-1-Schriften. TeX öffnet
+/// jede TFM-Datei über das Bundle – daraus ergibt sich, welche Zeilen nötig sind. Schriften, die
+/// schon im Format stecken, kommen aus `extra`.
+#[derive(Clone, Default)]
+pub struct FontTracker {
+    /// Von TeX im Lauf geöffnete TFM-Namen (ohne Endung), gemeinsam mit dem Aufrufer.
+    pub seen: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    /// Zusätzlich benötigte Schriften (aus dem Format).
+    pub extra: std::collections::BTreeSet<String>,
+    /// Gekürzte statt voller Zuordnung ausliefern.
+    pub reduce_map: bool,
+}
+
+/// Namen der Schriften, auf die eine virtuelle Schrift (`.vf`) verweist (`fnt_def`-Befehle vor den
+/// Zeichenpaketen). xdvipdfmx liest die Zuordnung, bevor es virtuelle Schriften auflöst – die
+/// Grundschriften (z. B. `ptmr8r` hinter `ptmr7t`) müssen deshalb vorab in der gekürzten Zuordnung stehen.
+pub fn vf_font_names(data: &[u8]) -> Vec<String> {
+    let mut names = Vec::new();
+    // pre: 247, i (Kennung 202), k, Kommentar[k], cs[4], ds[4]
+    if data.len() < 3 || data[0] != 247 || data[1] != 202 {
+        return names;
+    }
+    let mut index = 3 + data[2] as usize + 8;
+    while index < data.len() {
+        let opcode = data[index];
+        if !(243..=246).contains(&opcode) {
+            break; // erstes Zeichenpaket oder post
+        }
+        // fnt_def1..4: k[1..4], c[4], s[4], d[4], a[1], l[1], n[a+l]
+        let header = index + 1 + (opcode - 242) as usize + 12;
+        if header + 2 > data.len() {
+            break;
+        }
+        let (area, length) = (data[header] as usize, data[header + 1] as usize);
+        let start = header + 2 + area;
+        let Some(name) = data.get(start..start + length) else {
+            break;
+        };
+        if let Ok(name) = std::str::from_utf8(name) {
+            if !name.is_empty() {
+                names.push(name.to_string());
+            }
+        }
+        index = start + length;
+    }
+    names
+}
+
+/// Zeilen der Zuordnung, deren Schriftname (erste Spalte) in `wanted` steht – wörtlich übernommen.
+pub fn reduce_map(full: &str, wanted: &std::collections::BTreeSet<String>) -> String {
+    let mut out = String::new();
+    for line in full.lines() {
+        let first = line.split_whitespace().next().unwrap_or("");
+        if !first.starts_with('%') && wanted.contains(first) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Bundle-Hülle, die zusätzliche Dateien vor dem eigentlichen Bundle ausliefert (R3-1: Hilfsdateien
+/// `.aux`, `.toc`, `.bbl` … des vorigen Laufs aus dem Speicher; R3-3: ein vorkompiliertes Format;
+/// R3-4: gekürzte `pdftex.map`). Es wird nichts in den Projektordner geschrieben.
+pub struct OverlayBundle {
+    inner: Box<dyn Bundle>,
+    files: std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>,
+    format: Option<(String, PathBuf)>,
+    fonts: Option<FontTracker>,
+}
+
+impl OverlayBundle {
+    pub fn new(
+        inner: Box<dyn Bundle>,
+        files: std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>,
+    ) -> Self {
+        Self {
+            inner,
+            files,
+            format: None,
+            fonts: None,
+        }
+    }
+
+    /// Format `name` (der Name, den die Engine anfragt) aus `path` laden.
+    pub fn with_format(mut self, name: &str, path: PathBuf) -> Self {
+        self.format = Some((name.to_string(), path));
+        self
+    }
+
+    pub fn with_fonts(mut self, fonts: FontTracker) -> Self {
+        self.fonts = Some(fonts);
+        self
+    }
+
+    fn reduced_map(&mut self, status: &mut dyn StatusBackend) -> Option<OpenResult<InputHandle>> {
+        let fonts = self.fonts.as_ref().filter(|fonts| fonts.reduce_map)?;
+        let mut wanted = fonts.extra.clone();
+        wanted.extend(
+            fonts
+                .seen
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .cloned(),
+        );
+        // Grundschriften virtueller Schriften ergänzen (rekursiv, begrenzt)
+        let mut queue: Vec<String> = wanted.iter().cloned().collect();
+        let mut checked = 0usize;
+        while let Some(name) = queue.pop() {
+            checked += 1;
+            if checked > 2000 {
+                return None; // ungewöhnlich viele Schriften → volle Zuordnung
+            }
+            if let OpenResult::Ok(mut handle) =
+                self.inner.input_open_name(&format!("{name}.vf"), status)
+            {
+                let mut data = Vec::new();
+                if std::io::Read::read_to_end(&mut handle, &mut data).is_ok() {
+                    for base in vf_font_names(&data) {
+                        if wanted.insert(base.clone()) {
+                            queue.push(base);
+                        }
+                    }
+                }
+            }
+        }
+        let mut handle = match self.inner.input_open_name("pdftex.map", status) {
+            OpenResult::Ok(handle) => handle,
+            _ => return None,
+        };
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(&mut handle, &mut raw).ok()?;
+        let mut reduced = reduce_map(&String::from_utf8_lossy(&raw), &wanted);
+        if reduced.is_empty() {
+            // Keine TFM-Schrift (nur OpenType) bzw. keine braucht einen Eintrag. Fehlt doch einer
+            // (Schrift aus dem Projektordner), scheitert xdvipdfmx → `compile.rs` setzt mit voller Zuordnung neu.
+            reduced.push_str("% VisuTeX: gekuerzte Zuordnung ohne Eintraege\n");
+        }
+        Some(OpenResult::Ok(InputHandle::new_read_only(
+            "pdftex.map",
+            std::io::Cursor::new(reduced.into_bytes()),
+            tectonic_io_base::InputOrigin::Other,
+        )))
+    }
+}
+
+impl IoProvider for OverlayBundle {
+    fn input_open_name(
+        &mut self,
+        name: &str,
+        status: &mut dyn StatusBackend,
+    ) -> OpenResult<InputHandle> {
+        if let Some(data) = self.files.get(name) {
+            return OpenResult::Ok(InputHandle::new_read_only(
+                name,
+                std::io::Cursor::new(data.as_ref().clone()),
+                tectonic_io_base::InputOrigin::Other,
+            ));
+        }
+        if name == "pdftex.map" {
+            if let Some(reduced) = self.reduced_map(status) {
+                return reduced;
+            }
+        }
+        let result = self.inner.input_open_name(name, status);
+        if let (Some(fonts), OpenResult::Ok(_)) = (&self.fonts, &result) {
+            if let Some(stem) = name
+                .strip_suffix(".tfm")
+                .or_else(|| name.strip_suffix(".TFM"))
+            {
+                fonts
+                    .seen
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(stem.to_string());
+            }
+        }
+        result
+    }
+
+    fn input_open_format(
+        &mut self,
+        name: &str,
+        status: &mut dyn StatusBackend,
+    ) -> OpenResult<InputHandle> {
+        if let Some((known, path)) = &self.format {
+            if known == name {
+                return match std::fs::File::open(path) {
+                    Ok(file) => OpenResult::Ok(InputHandle::new_read_only(
+                        name,
+                        std::io::BufReader::new(file),
+                        tectonic_io_base::InputOrigin::Other,
+                    )),
+                    Err(error) => OpenResult::Err(tectonic_errors::anyhow::anyhow!(
+                        "Formatdatei „{}“ nicht lesbar: {error}",
+                        path.display()
+                    )),
+                };
+            }
+        }
+        self.inner.input_open_format(name, status)
+    }
+}
+
+impl Bundle for OverlayBundle {
+    fn get_digest(&mut self) -> TexResult<DigestData> {
+        self.inner.get_digest()
+    }
+
+    fn all_files(&self) -> Vec<String> {
+        self.inner.all_files()
+    }
+}
+
 /// Online-Bundle (Tectonic-Standard). Heruntergeladene Dateien landen dauerhaft in
 /// `package_dir` – damit sind sie danach auch offline verfügbar.
 /// Tectonic lädt den Dateiindex in `data/<hash>.index-tmp-pid<n>` und benennt ihn
@@ -185,6 +403,14 @@ fn zip_bundle(path: &Path) -> Result<Box<dyn Bundle>, String> {
         })
 }
 
+/// Ordner der Formatdateien (ohne das Bundle zu öffnen).
+pub fn format_cache_dir(config: &BundleConfig) -> PathBuf {
+    match config.embedded_zip.as_deref().filter(|path| path.is_file()) {
+        Some(_) => config.cache_dir.join("tex-formats"),
+        None => config.package_cache_dir().join("formate"),
+    }
+}
+
 /// Öffnet das Bundle gemäß Konfiguration; liefert zusätzlich den Formatcache-Ordner.
 pub fn open_bundle(config: &BundleConfig) -> Result<(Box<dyn Bundle>, PathBuf), String> {
     match config.embedded_zip.as_deref().filter(|path| path.is_file()) {
@@ -204,6 +430,45 @@ pub fn open_bundle(config: &BundleConfig) -> Result<(Box<dyn Bundle>, PathBuf), 
         }
         None if config.allow_online => default_bundle(&config.package_cache_dir()),
         None => Err("Kein TeX-Bundle gefunden und das Nachladen aus dem Internet ist aus. Datei → Info → Systemprüfung zeigt die Lösung (Bundle-Datei wählen oder Nachladen mit Speicherort erlauben).".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reduce_map_keeps_wanted_lines_verbatim() {
+        let full = "% Kommentar\ncmr10 CMR10 <cmr10.pfb\ncmmi10 CMMI10 <cmmi10.pfb\nptmr8r Times-Roman \"TeXBase1Encoding ReEncodeFont\" <8r.enc\n";
+        let wanted: std::collections::BTreeSet<String> = ["cmmi10", "ptmr8r", "fehlt"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            reduce_map(full, &wanted),
+            "cmmi10 CMMI10 <cmmi10.pfb\nptmr8r Times-Roman \"TeXBase1Encoding ReEncodeFont\" <8r.enc\n"
+        );
+    }
+
+    #[test]
+    fn vf_font_names_reads_font_definitions() {
+        // pre, Kennung 202, Kommentar „ab“, cs, ds; fnt_def1 (k=0) „ptmr8r“; fnt_def2 (k=1) Bereich „x“ + „cmr10“
+        let mut data = vec![247u8, 202, 2, b'a', b'b'];
+        data.extend([0u8; 8]);
+        data.extend([243u8, 0]);
+        data.extend([0u8; 12]);
+        data.extend([0u8, 6]);
+        data.extend(b"ptmr8r");
+        data.extend([244u8, 0, 1]);
+        data.extend([0u8; 12]);
+        data.extend([1u8, 5]);
+        data.extend(b"xcmr10");
+        data.extend([0u8, 1, 2, 3]); // erstes Zeichenpaket (short_char)
+        assert_eq!(vf_font_names(&data), vec!["ptmr8r", "cmr10"]);
+        // abgeschnitten oder keine VF-Datei → leer bzw. bis zur Bruchstelle
+        assert!(vf_font_names(b"kein vf").is_empty());
+        assert_eq!(vf_font_names(&data[..36]), vec!["ptmr8r"]);
+        assert!(vf_font_names(&data[..30]).is_empty());
     }
 }
 

@@ -47,6 +47,21 @@ export type BibliographySettings = {
   style: BibliographyStyle;
 };
 
+/** Autor für „Änderungen nachverfolgen“ (Paket `changes`, `\definechangesauthor`). */
+export type ReviewAuthor = {
+  /** Kürzel (`id` in `changes`), nur Buchstaben/Ziffern */
+  id: string;
+  name: string;
+  /** xcolor-Farbname, z. B. `blue` (leer = Vorgabe) */
+  color: string;
+};
+
+export type ReviewSettings = {
+  authors: ReviewAuthor[];
+  /** draft: Änderungen im PDF sichtbar · final: nur Endfassung */
+  markup: "draft" | "final";
+};
+
 export type DocumentSettings = {
   paperFormat: PaperFormat;
   orientation: Orientation;
@@ -69,6 +84,12 @@ export type DocumentSettings = {
   headerFooter: HeaderFooterSettings;
   metadata: DocumentMetadata;
   bibliography: BibliographySettings;
+  review: ReviewSettings;
+  /** Text hinter `\end{document}` der geöffneten Datei; bleibt beim Speichern erhalten. */
+  afterDocument?: string;
+  /** Leerraum nach `\begin{document}` / vor `\end{document}` der geöffneten Datei (Quelltreue). */
+  bodyStart?: string;
+  bodyEnd?: string;
 };
 
 export const availableFontFamilies = [
@@ -130,6 +151,7 @@ export const defaultDocumentSettings: DocumentSettings = {
   headerFooter: defaultHeaderFooter,
   metadata: { title: "", author: "", subject: "", keywords: "", pdfStandard: "" },
   bibliography: { file: "", style: "ieee" },
+  review: { authors: [], markup: "draft" },
 };
 
 const paperSizes: Record<Exclude<PaperFormat, "custom">, { width: number; height: number }> = {
@@ -166,6 +188,16 @@ function cleanText(value: unknown, maxLength = 300): string {
   return typeof value === "string" ? value.replace(/[\r\n]+/g, " ").slice(0, maxLength) : "";
 }
 
+/** Gültiges Autor-Kürzel für `changes` (wie Rust `is_review_author_id`). */
+export function isReviewAuthorId(id: string): boolean {
+  return /^[A-Za-z0-9]{1,16}$/.test(id);
+}
+
+/** Gültige Autorfarbe (xcolor-Name, optional `!Anteil`; wie Rust `is_review_color`). */
+export function isReviewColor(color: string): boolean {
+  return /^[A-Za-z]{1,32}(![0-9]{1,3})?$/.test(color);
+}
+
 /** Relative Projektpfade: keine absoluten Pfade, kein `..`, keine LaTeX-Sonderzeichen. */
 export function isSafeRelativePath(path: string): boolean {
   const normalized = path.replace(/\\/g, "/");
@@ -195,6 +227,16 @@ export function normalizeSettings(input: unknown): DocumentSettings {
     ? raw.defaultFontFamily.trim()
     : defaults.defaultFontFamily;
   const columns = clampNumber(raw.columns, 1, 3, 1);
+  const review = (raw.review && typeof raw.review === "object" ? raw.review : {}) as Record<string, unknown>;
+  const authors: ReviewAuthor[] = [];
+  for (const entry of Array.isArray(review.authors) ? review.authors : []) {
+    const author = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+    const id = typeof author.id === "string" ? author.id.trim() : "";
+    if (!isReviewAuthorId(id) || authors.some((existing) => existing.id === id)) continue;
+    const color = typeof author.color === "string" ? author.color.trim() : "";
+    authors.push({ id, name: cleanText(author.name, 100).trim(), color: isReviewColor(color) ? color : "" });
+    if (authors.length >= 50) break;
+  }
 
   return {
     paperFormat: pick(raw.paperFormat, ["a4", "a5", "letter", "legal", "custom"] as const, defaults.paperFormat),
@@ -240,6 +282,10 @@ export function normalizeSettings(input: unknown): DocumentSettings {
       file: bibFile && isSafeRelativePath(bibFile) && /\.bib$/i.test(bibFile) ? bibFile.replace(/\\/g, "/") : "",
       style: pick(bibliography.style, ["ieee", "ieee-de", "plainnat", "plainnat-authoryear", "abbrvnat", "alpha"] as const, defaults.bibliography.style),
     },
+    review: { authors, markup: pick(review.markup, ["draft", "final"] as const, "draft") },
+    ...(typeof raw.afterDocument === "string" && raw.afterDocument ? { afterDocument: raw.afterDocument } : {}),
+    ...(typeof raw.bodyStart === "string" && raw.bodyStart ? { bodyStart: raw.bodyStart } : {}),
+    ...(typeof raw.bodyEnd === "string" && raw.bodyEnd ? { bodyEnd: raw.bodyEnd } : {}),
   };
 }
 

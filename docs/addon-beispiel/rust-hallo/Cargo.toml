@@ -1,0 +1,21 @@
+[package]
+name = "rust-hallo"
+version = "1.0.0"
+edition = "2021"
+description = "Beispiel-Add-on für VisuTeX in Rust: fügt das heutige Datum ein"
+license = "MIT"
+publish = false
+
+# Eigenständiges Paket (nicht Teil eines anderen Workspaces).
+[workspace]
+
+[dependencies]
+# Mini-SDK aus dem VisuTeX-Repository (nur serde_json als Abhängigkeit). Bei einem eigenen Add-on
+# außerhalb des Repositorys den Pfad anpassen oder das SDK-Verzeichnis mitkopieren.
+visutex-addon = { path = "../../../addons/sdk-rust/visutex-addon" }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

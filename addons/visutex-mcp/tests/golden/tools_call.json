@@ -1,0 +1,159 @@
+{
+  "argument_fehlt": {
+    "id": 9,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "Fehler (InvalidArguments): Pflichtargument „revision“ fehlt. / Missing required argument „revision“.",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "structuredContent": {
+        "error": {
+          "code": "InvalidArguments"
+        }
+      }
+    }
+  },
+  "erfolg_alte_version_ohne_strukturiert": {
+    "id": 9,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"blockCount\":2,\"dirty\":false,\"documentClass\":\"article\",\"hint\":\"Inhalt mit format=blocks (fromBlock/toBlock) lesen. / Read content with format=blocks.\",\"language\":\"de\",\"mode\":\"visual\",\"outline\":[{\"block\":0,\"level\":1,\"title\":\"Einleitung\"}],\"revision\":5,\"saved\":true,\"window\":\"main\",\"wordCount\":4}",
+          "type": "text"
+        }
+      ],
+      "isError": false
+    }
+  },
+  "erfolg_edit": {
+    "id": 9,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"note\":\"Die Änderung ist für den Nutzer ein Undo-Schritt (Strg+Z). / The user can undo it (Ctrl+Z).\",\"revision\":6,\"warnings\":[]}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "note": "Die Änderung ist für den Nutzer ein Undo-Schritt (Strg+Z). / The user can undo it (Ctrl+Z).",
+        "revision": 6,
+        "warnings": []
+      }
+    }
+  },
+  "erfolg_outline": {
+    "id": 9,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"blockCount\":2,\"dirty\":false,\"documentClass\":\"article\",\"hint\":\"Inhalt mit format=blocks (fromBlock/toBlock) lesen. / Read content with format=blocks.\",\"language\":\"de\",\"mode\":\"visual\",\"outline\":[{\"block\":0,\"level\":1,\"title\":\"Einleitung\"}],\"revision\":5,\"saved\":true,\"window\":\"main\",\"wordCount\":4}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "blockCount": 2,
+        "dirty": false,
+        "documentClass": "article",
+        "hint": "Inhalt mit format=blocks (fromBlock/toBlock) lesen. / Read content with format=blocks.",
+        "language": "de",
+        "mode": "visual",
+        "outline": [
+          {
+            "block": 0,
+            "level": 1,
+            "title": "Einleitung"
+          }
+        ],
+        "revision": 5,
+        "saved": true,
+        "window": "main",
+        "wordCount": 4
+      }
+    }
+  },
+  "host_fehler_pfad": {
+    "id": 9,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "Fehler (PathNotAllowed): Pfad liegt außerhalb des Projektordners.\nNur relative Pfade innerhalb des Projektordners (kein .., keine absoluten Pfade). / Only relative paths inside the project folder.",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "structuredContent": {
+        "error": {
+          "code": "PathNotAllowed",
+          "codeNumber": -32017,
+          "data": {
+            "path": "../x"
+          }
+        }
+      }
+    }
+  },
+  "nicht_freigegeben": {
+    "id": 9,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "Fehler (NotApproved): Nicht freigegeben: Der Zugriff auf VisuTeX ist noch nicht erlaubt. Bitte den Nutzer, im VisuTeX-Fenster „Erlauben“ oder „Nur lesen“ zu wählen, und versuche es dann erneut. / Not approved yet: ask the user to click Allow (or Read only) in the VisuTeX window, then retry.",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "structuredContent": {
+        "error": {
+          "code": "NotApproved"
+        }
+      }
+    }
+  },
+  "nur_lesen": {
+    "id": 9,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "Fehler (ReadOnly): Nur Lesezugriff freigegeben – dieses Werkzeug ändert etwas und ist gesperrt. / Read-only access: this tool is not allowed.",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "structuredContent": {
+        "error": {
+          "code": "ReadOnly"
+        }
+      }
+    }
+  },
+  "projektdatei_schreiben_aus": {
+    "id": 9,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "Fehler (Disabled): Schreiben von Projektdateien ist ausgeschaltet (Einstellung „Projektdateien schreiben“ des Add-ons „MCP-Dienst“). / Writing project files is disabled in the add-on settings.",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "structuredContent": {
+        "error": {
+          "code": "Disabled"
+        }
+      }
+    }
+  }
+}

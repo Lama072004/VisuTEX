@@ -22,6 +22,21 @@ fn tex_bundle() -> &'static [u8] {
 }
 
 fn main() {
+    // Setz-Dienst (R3-6): Kindprozess der App, vor Tauri/Single-Instance/Fenstern verzweigen.
+    let first = std::env::args_os().nth(1);
+    if first.as_deref() == Some(std::ffi::OsStr::new(visutex_lib::tex_worker::WORKER_FLAG)) {
+        std::process::exit(visutex_lib::tex_worker::worker_main());
+    }
+    // Fremde PDFs lesen (Review M6): ebenfalls im Kindprozess
+    if first.as_deref()
+        == Some(std::ffi::OsStr::new(
+            visutex_lib::pdf_worker::PDF_WORKER_FLAG,
+        ))
+    {
+        std::process::exit(visutex_lib::pdf_worker::worker_main());
+    }
+    // Linux: WebKitGTK-Grafik passend zur Umgebung (AppImage/NVIDIA), vor GTK und allen Threads
+    visutex_lib::linux_grafik::vorbereiten();
     visutex_lib::run_with(visutex_lib::embedded::EmbeddedAssets {
         tex_bundle: tex_bundle(),
         addons: EMBEDDED_ADDONS,

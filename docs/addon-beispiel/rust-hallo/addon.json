@@ -1,0 +1,17 @@
+{
+  "id": "rust-hallo",
+  "name": "Rust-Hallo",
+  "version": "1.0.0",
+  "author": "Beispiel",
+  "description": "Fügt das heutige Datum an der Schreibmarke ein (Beispiel für ein Add-on in Rust).",
+  "apiVersion": "1.0",
+  "run": {
+    "windows-x64": { "command": "bin/rust-hallo-windows-x64.exe" },
+    "linux-x64": { "command": "bin/rust-hallo-linux-x64" },
+    "linux-arm64": { "command": "bin/rust-hallo-linux-arm64" },
+    "start": "onCommand"
+  },
+  "commands": [
+    { "id": "datum", "title": "Heutiges Datum einfügen", "group": "Text", "icon": "Dat", "places": ["ribbon", "palette"], "mode": "any" }
+  ]
+}

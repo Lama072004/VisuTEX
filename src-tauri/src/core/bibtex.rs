@@ -195,6 +195,105 @@ pub fn merge(existing: &str, additions: &str) -> (String, Vec<String>, Vec<Strin
     (result, added, skipped)
 }
 
+/// Treffer der Zitatsuche beim Tippen.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BibHit {
+    pub key: String,
+    pub author: String,
+    pub year: String,
+    pub title: String,
+    pub entry_type: String,
+}
+
+/// Kleinschreibung, Umlaute und Akzente gefaltet: „Müller“, „Mueller“ und „Muller“ treffen sich.
+fn fold(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.to_lowercase().chars() {
+        match c {
+            'ä' => out.push('a'),
+            'ö' => out.push('o'),
+            'ü' => out.push('u'),
+            'ß' => out.push_str("ss"),
+            'á' | 'à' | 'â' | 'ã' | 'å' => out.push('a'),
+            'é' | 'è' | 'ê' | 'ë' => out.push('e'),
+            'í' | 'ì' | 'î' | 'ï' => out.push('i'),
+            'ó' | 'ò' | 'ô' | 'õ' | 'ø' => out.push('o'),
+            'ú' | 'ù' | 'û' => out.push('u'),
+            'ç' | 'č' | 'ć' => out.push('c'),
+            'š' | 'ś' => out.push('s'),
+            'ž' | 'ź' | 'ż' => out.push('z'),
+            'ñ' | 'ń' => out.push('n'),
+            'ł' => out.push('l'),
+            '{' | '}' | '\\' | '"' => {}
+            c => out.push(c),
+        }
+    }
+    // ausgeschriebene Umlaute („mueller“) wie die Umlaute selbst behandeln
+    out.replace("ae", "a").replace("oe", "o").replace("ue", "u")
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+/// Bewertet ein Anfragewort: Schlüssel vor Nachname vor Jahr vor Titelwort vor Teilstring.
+fn score_word(word: &str, key: &str, author: &str, year: &str, rest: &str) -> u32 {
+    if key.starts_with(word) {
+        50
+    } else if words(author).any(|name| name.starts_with(word)) {
+        40
+    } else if year == word {
+        30
+    } else if words(rest).any(|other| other.starts_with(word)) {
+        20
+    } else if [key, author, rest].iter().any(|field| field.contains(word)) {
+        5
+    } else {
+        0
+    }
+}
+
+/// Alle Anfragewörter müssen vorkommen; ohne Anfrage die ersten Einträge in Dateireihenfolge.
+pub fn search(entries: &[BibEntry], query: &str, limit: usize) -> Vec<BibHit> {
+    let query = fold(query);
+    let wanted: Vec<&str> = words(&query).collect();
+    let mut hits: Vec<(u32, usize)> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            if wanted.is_empty() {
+                return Some((0, index));
+            }
+            let key = fold(&entry.key);
+            let author = fold(&entry.author);
+            let rest = fold(&format!("{} {}", entry.title, entry.container));
+            let mut total = 0;
+            for word in &wanted {
+                let score = score_word(word, &key, &author, &entry.year, &rest);
+                if score == 0 {
+                    return None;
+                }
+                total += score;
+            }
+            Some((total, index))
+        })
+        .collect();
+    hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    hits.into_iter()
+        .take(limit)
+        .filter_map(|(_, index)| entries.get(index))
+        .map(|entry| BibHit {
+            key: entry.key.clone(),
+            author: entry.author.clone(),
+            year: entry.year.clone(),
+            title: entry.title.clone(),
+            entry_type: entry.entry_type.clone(),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,5 +333,30 @@ mod tests {
         assert_eq!(added, vec!["neu"]);
         assert_eq!(skipped, vec!["knuth1984"]);
         assert!(merged.ends_with("@misc{neu, title={Neu}}\n"));
+    }
+
+    #[test]
+    fn search_ranks_key_author_year_and_title() {
+        let entries = parse(
+            "@book{knuth1984, title={The TeXbook}, author={Donald E. Knuth}, year={1984}}\n\
+             @article{muller2020, title={Messung von Strom}, author={M{\\\"u}ller, Hans}, year={2020}}\n\
+             @article{alt, title={Über Müller und Meier}, author={Anna Meier}, year={2020}}",
+        );
+        let keys = |query: &str| {
+            search(&entries, query, 10)
+                .into_iter()
+                .map(|hit| hit.key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys("knu"), ["knuth1984"]);
+        // Umlaut, ausgeschrieben und ohne Punkte
+        for query in ["müller", "Mueller", "muller"] {
+            assert_eq!(keys(query), ["muller2020", "alt"], "{query}");
+        }
+        assert_eq!(keys("meier 2020"), ["alt"]);
+        assert_eq!(keys("strom hans"), ["muller2020"]);
+        assert_eq!(keys(""), ["knuth1984", "muller2020", "alt"]);
+        assert!(keys("nichtda").is_empty());
+        assert_eq!(search(&entries, "", 1).len(), 1);
     }
 }

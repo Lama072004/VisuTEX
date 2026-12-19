@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisuTeX – Projekt-Gedächtnis</title>
+<style>body{font:15px/1.55 system-ui,sans-serif;margin:0;background:#fff;color:#1f2328}
+nav{display:flex;flex-wrap:wrap;gap:14px;padding:10px 20px;border-bottom:1px solid #d0d7de;position:sticky;top:0;background:inherit}
+nav a{color:#0969da;text-decoration:none}nav a[aria-current]{font-weight:600}
+main{max-width:960px;margin:0 auto;padding:20px}
+input#filter{width:100%;box-sizing:border-box;padding:8px;margin-bottom:16px;border:1px solid #d0d7de;border-radius:6px;background:inherit;color:inherit}
+article{border:1px solid #d0d7de;border-radius:8px;padding:4px 16px;margin:0 0 14px}
+article time{font-size:12px;opacity:.65}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:5px 9px;text-align:left;vertical-align:top}
+code{font-size:13px}dt{font-weight:600;margin-top:6px}dd{margin:0}
+@media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3}nav,input#filter,article,td,th{border-color:#30363d}nav a{color:#4493f8}}</style>
+</head>
+<body>
+<nav><a href="index.html" aria-current="page">Start</a><a href="brain.html">Kerngedächtnis</a><a href="architecture.html">Aufbau</a><a href="decisions.html">Entscheidungen</a><a href="problems.html">Probleme</a><a href="tests.html">Testläufe</a><a href="reviews.html">Reviews</a><a href="journal.html">Journal</a><a href="prompts.html">Prompts</a></nav>
+<main>
+<h1>Projekt-Gedächtnis</h1>
+<p>VisuTeX ist ein WYSIWYG-LaTeX-Editor (Tauri 2, Rust mit eingebauter TeX-Engine Tectonic, React/TypeScript/Tiptap) mit
+Folien-Editor und Skizzen-Werkzeug. Diese Seiten halten fest, was entschieden wurde, warum, und was offen ist.</p>
+<p><strong>Neu hier?</strong> Zuerst <a href="brain.html">Kerngedächtnis</a>, dann <a href="architecture.html">Aufbau</a>.
+Die ausführliche Fachdoku steht in <code>docs/*.md</code>.</p>
+
+</main>
+<script>const f=document.getElementById('filter');if(f)f.addEventListener('input',()=>{const q=f.value.toLowerCase();for(const e of document.querySelectorAll('.entry'))e.hidden=!e.textContent.toLowerCase().includes(q);});</script>
+</body>
+</html>

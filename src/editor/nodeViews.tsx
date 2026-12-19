@@ -9,6 +9,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 import { api, errorText, fileUrl, projectFileUrl } from "../api";
+import { useCommandSummary } from "./commandSummary";
 import type { BlockPreview, ResolvedImage } from "../api";
 import { useT } from "../i18n";
 import { latexToHtml, renderMath } from "../latex/miniRender";
@@ -469,8 +470,15 @@ export function ImageView({ node, updateAttributes, selected }: ReactNodeViewPro
             <code>{latexPath || t("(eingebettet)")}</code>
           </div>
         ) : (
-          <img src={url} alt={String(node.attrs.alt || caption || latexPath)} draggable={false} onError={() => setFailed(true)} />
+          <img
+            src={url}
+            alt={String(node.attrs.alt || caption || latexPath)}
+            draggable={false}
+            onError={() => setFailed(true)}
+            style={node.attrs.rotate ? { transform: `rotate(${Number(node.attrs.rotate)}deg)`, margin: [90, 270].includes(Math.abs(Number(node.attrs.rotate)) % 360) ? "12% 0" : undefined } : undefined}
+          />
         )}
+        {node.attrs.crop && <span className="image-edited-badge" title={`${t("Zugeschnitten")} (${String(node.attrs.crop)} mm)`}>✂</span>}
         {selected && <span className="resize-handle" onPointerDown={startResize} title={t("Breite ändern")} />}
       </div>
       {!captionAbove && captionElement}
@@ -716,6 +724,7 @@ function useDocumentEntries(editor: ReactNodeViewProps["editor"], kind: string) 
       let figure = 0;
       let table = 0;
       const acronyms = new Map<string, string>();
+      const glossary = new Map<string, string>();
       editor.state.doc.descendants((child) => {
         const type = child.type.name;
         if (kind === "contents" && type === "heading") {
@@ -742,13 +751,22 @@ function useDocumentEntries(editor: ReactNodeViewProps["editor"], kind: string) 
           const short = String(child.attrs.short || child.attrs.key);
           if (!acronyms.has(short)) acronyms.set(short, String(child.attrs.long ?? ""));
         }
-        // Nur Abkürzungen stehen im Text – sonst nicht in Absätze hinabsteigen
-        return kind === "acronyms" || !child.isTextblock;
+        if ((kind === "glossary" || kind === "symbols") && type === "glossaryTerm" && (child.attrs.symbol === true) === (kind === "symbols")) {
+          const name = String(child.attrs.name || child.attrs.key);
+          if (!glossary.has(name)) glossary.set(name, String(child.attrs.description ?? ""));
+        }
+        // Nur Abkürzungen und Glossarbegriffe stehen im Text – sonst nicht in Absätze hinabsteigen
+        return kind === "acronyms" || kind === "glossary" || kind === "symbols" || !child.isTextblock;
       });
       if (kind === "acronyms") {
         [...acronyms.entries()]
           .sort(([left], [right]) => left.localeCompare(right))
           .forEach(([short, long]) => result.push({ level: 1, number: short, text: long }));
+      }
+      if (kind === "glossary" || kind === "symbols") {
+        [...glossary.entries()]
+          .sort(([left], [right]) => left.localeCompare(right))
+          .forEach(([name, description]) => result.push({ level: 1, number: name, text: description }));
       }
       // Nur bei echter Änderung neu rendern (sonst bei jedem Tastendruck)
       const key = JSON.stringify(result);
@@ -778,6 +796,8 @@ const directoryTitles: Record<string, string> = {
   figures: "Abbildungsverzeichnis",
   tables: "Tabellenverzeichnis",
   acronyms: "Abkürzungsverzeichnis",
+  glossary: "Glossar",
+  symbols: "Symbolverzeichnis",
   bibliography: "Literaturverzeichnis",
 };
 
@@ -787,12 +807,12 @@ export function DirectoryView({ node, editor, selected, updateAttributes, getPos
   const entries = useDocumentEntries(editor, kind);
   const language = useRuntime((runtime) => runtime.settings.language);
   const labels = documentLanguage(language).labels;
-  const title = (labels as Record<string, string>)[kind] ?? labels.list;
+  const title = kind === "glossary" ? t("Glossar") : kind === "symbols" ? t("Symbolverzeichnis") : ((labels as Record<string, string>)[kind] ?? labels.list);
   const inToc = node.attrs.inToc === true;
   return (
     <NodeViewWrapper className={`directory-block directory-${kind}${selected ? " is-selected" : ""}`} contentEditable={false}>
       <div className="directory-title">{title ?? t(directoryTitles[kind] ?? kind)}</div>
-      {isSoleSelection({ selected, editor, getPos }) && kind !== "acronyms" && (
+      {isSoleSelection({ selected, editor, getPos }) && kind !== "acronyms" && kind !== "glossary" && kind !== "symbols" && (
         <EditPanel>
           <div className="node-edit-row">
             <label className="checkbox">
@@ -1020,14 +1040,18 @@ export function RawLatexBlockView({ node, updateAttributes, selected, deleteNode
     <NodeViewWrapper
       className={`raw-latex-block${selected ? " is-selected" : ""}${preview?.image && !showCode ? " has-preview" : ""}${preview?.fullPage && preview.image && !showCode ? " is-fullpage" : ""}`}
     >
-      <div className="raw-latex-label" contentEditable={false}>
+      <div className="raw-latex-label" contentEditable={false} title={t("LaTeX-Code – klicken zum Bearbeiten")}>
+        <svg className="raw-latex-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <polyline points="16 18 22 12 16 6" />
+          <polyline points="8 6 2 12 8 18" />
+        </svg>
         <span>LaTeX</span>
         <button type="button" className="raw-latex-toggle" data-edit-focus="" onMouseDown={stop} onClick={() => (editing ? finish() : setEditing(true))}>
           {editing ? t("Vorschau") : t("Code bearbeiten")}
         </button>
       </div>
       {!showCode && preview?.image && (
-        <div className="raw-latex-preview" contentEditable={false} onDoubleClick={() => setEditing(true)} title={t("Doppelklick: Code bearbeiten")}>
+        <div className="raw-latex-preview" contentEditable={false} onClick={() => setEditing(true)} title={t("LaTeX-Code – klicken zum Bearbeiten")}>
           <img src={preview.image} alt={t("Vorschau")} draggable={false} />
         </div>
       )}
@@ -1084,7 +1108,7 @@ export function PageBreakView({ node, selected, getPos }: ReactNodeViewProps) {
 // ---------------------------------------------------------------- Inline-Chips
 
 function useEditOnClick(
-  type: "citation" | "footnote" | "acronym" | "crossReference" | "rawLatexInline" | "quantity" | "verticalSpace" | "environmentBlock",
+  type: "citation" | "footnote" | "acronym" | "glossaryTerm" | "crossReference" | "rawLatexInline" | "quantity" | "dataValue" | "verticalSpace" | "environmentBlock",
   getPos: ReactNodeViewProps["getPos"],
 ) {
   return () => {
@@ -1124,6 +1148,21 @@ export function AcronymView({ node, selected, getPos }: ReactNodeViewProps) {
   const text = command === "acl" ? long : command === "acf" ? `${long} (${short})` : command === "acp" ? `${short}s` : short;
   return (
     <NodeViewWrapper as="span" className={`acronym-chip${selected ? " is-selected" : ""}`} title={`${short}: ${long}`} onDoubleClick={edit}>
+      {text}
+    </NodeViewWrapper>
+  );
+}
+
+export function GlossaryTermView({ node, selected, getPos }: ReactNodeViewProps) {
+  const edit = useEditOnClick("glossaryTerm", getPos);
+  const name = String(node.attrs.name || node.attrs.key);
+  const description = String(node.attrs.description ?? "");
+  const command = String(node.attrs.command || "gls");
+  const plural = command === "glspl" || command === "Glspl";
+  const base = command === "glsdesc" ? description : plural ? `${name}s` : name;
+  const text = command.startsWith("G") ? base.charAt(0).toUpperCase() + base.slice(1) : base;
+  return (
+    <NodeViewWrapper as="span" className={`glossary-chip${selected ? " is-selected" : ""}`} title={`${name}: ${description}`} onDoubleClick={edit}>
       {text}
     </NodeViewWrapper>
   );
@@ -1172,10 +1211,13 @@ function RawLatexInlineChip({ latex, selected, edit }: { latex: string; selected
   const visible = html.replace(/<[^>]*>/g, "").trim();
   const quiet = QUIET_INLINE.test(latex.trim());
   const commandOnly = !visible || /^<span class="tex-cmd">[^<]*<\/span>$/.test(html.trim());
-  const className = quiet ? "raw-latex-inline is-quiet" : commandOnly ? "raw-latex-inline" : "raw-latex-inline is-rendered";
+  const t = useT();
+  // Paketbefehl ohne Makrodefinition: lesbar „Befehl: Wert1 · Wert2“ statt Code (R4); der Code bleibt im Tooltip
+  const summary = useCommandSummary(commandOnly && !quiet ? latex : null, t);
+  const className = quiet ? "raw-latex-inline is-quiet" : summary ? "raw-latex-inline is-summary" : commandOnly ? "raw-latex-inline" : "raw-latex-inline is-rendered";
   return (
     <NodeViewWrapper as="span" className={`${className}${selected ? " is-selected" : ""}`} onDoubleClick={edit} title={latex}>
-      {quiet || !commandOnly ? <span dangerouslySetInnerHTML={{ __html: quiet && !visible ? " " : html }} /> : latex}
+      {quiet || !commandOnly ? <span dangerouslySetInnerHTML={{ __html: quiet && !visible ? " " : html }} /> : summary ?? latex}
     </NodeViewWrapper>
   );
 }
@@ -1198,6 +1240,18 @@ export function QuantityView({ node, selected, getPos }: ReactNodeViewProps) {
       title={`\\${command}{${node.attrs.value ?? ""}}{${node.attrs.unit ?? ""}}`}
     >
       {text || "?"}
+    </NodeViewWrapper>
+  );
+}
+
+export function DataValueView({ node, selected, getPos }: ReactNodeViewProps) {
+  const t = useT();
+  const edit = useEditOnClick("dataValue", getPos);
+  const link = node.attrs.link as { file?: string; sheet?: string; range?: string } | null;
+  const source = [link?.file, [link?.sheet, link?.range].filter(Boolean).join("!")].filter(Boolean).join(" · ");
+  return (
+    <NodeViewWrapper as="span" className={`quantity-chip data-chip${selected ? " is-selected" : ""}`} onDoubleClick={edit} title={`${t("Verknüpft mit")} ${source}`}>
+      {String(node.attrs.text ?? "") || "?"}
     </NodeViewWrapper>
   );
 }

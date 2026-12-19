@@ -28,18 +28,21 @@ fn skip_spaces(text: &str, mut index: usize) -> usize {
 }
 
 /// Name `\foo` bzw. `{\foo}` ab `index`; liefert Name und Ende.
-fn macro_name(text: &str, index: usize) -> Option<(String, usize)> {
+pub(super) fn macro_name(text: &str, index: usize) -> Option<(String, usize)> {
     let index = skip_spaces(text, index);
-    let (inner, end) = if text[index..].starts_with('{') {
+    let rest = text.get(index..)?;
+    let (inner, end) = if rest.starts_with('{') {
         let (inner, end) = read_group(text, index, b'{', b'}')?;
         (inner.trim(), end)
     } else {
-        let rest = &text[index..];
-        let letters = rest[1..]
+        // Erstes Zeichen (Backslash oder, bei Fremdem, ein beliebiges – auch mehrbytiges) und
+        // danach Buchstaben; nie an einer Nicht-Zeichengrenze schneiden.
+        let first = rest.chars().next()?.len_utf8();
+        let letters = rest[first..]
             .chars()
             .take_while(|c| c.is_ascii_alphabetic() || *c == '@')
             .count();
-        (&rest[..1 + letters], index + 1 + letters)
+        (&rest[..first + letters], index + first + letters)
     };
     let name = inner.strip_prefix('\\')?;
     (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic() || c == '@'))
@@ -210,5 +213,37 @@ mod tests {
         );
         assert_eq!(find("erg").map(|m| m.args), Some(1));
         assert!(find("aus").is_none(), "auskommentiert");
+    }
+
+    #[test]
+    fn broken_definitions_do_not_panic() {
+        // Präambel endet direkt nach dem Befehl / mitten in der Definition / mit Mehrbyte-Zeichen
+        for text in [
+            r"\newcommand",
+            r"\newcommand ",
+            r"\newcommand*",
+            r"\newcommand{",
+            r"\newcommand\a",
+            r"\newcommand\a[1",
+            r"\def",
+            r"\def ä",
+            r"\def\ä{x}",
+            r"\def{ä}",
+            r"\gdef",
+            r"\DeclareMathOperator",
+            r"\DeclareMathOperator*",
+            r"\NewDocumentCommand",
+            r"\NewDocumentCommand{\a}",
+            r"\NewDocumentCommand{\a}{O}{x}",
+            r"\NewDocumentCommand{\a}{O{}",
+            r"\newcommand{ä}{x}",
+            r"\",
+            r"ä\newcommand ä",
+        ] {
+            let _ = collect(text);
+        }
+        let macros = collect(r"\def ä \def\R{\mathbb R}\newcommand");
+        assert_eq!(macros.iter().filter(|m| m.name == "R").count(), 1);
+        assert!(macros.iter().all(|m| m.name != "ä"));
     }
 }

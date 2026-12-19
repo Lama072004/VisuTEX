@@ -1,0 +1,96 @@
+{
+  "doc": {
+    "content": [
+      {
+        "attrs": {
+          "alt": "Messaufbau",
+          "caption": "Der Messaufbau im Labor",
+          "label": "",
+          "latexPath": "Abbildungen/image1.png",
+          "src": null,
+          "title": "",
+          "widthPercent": 50
+        },
+        "type": "image"
+      },
+      {
+        "content": [
+          {
+            "text": "Text vor dem Bild ",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "alt": "Messaufbau",
+          "caption": "",
+          "label": "",
+          "latexPath": "Abbildungen/image1.png",
+          "src": null,
+          "title": "",
+          "widthPercent": 50
+        },
+        "type": "image"
+      },
+      {
+        "content": [
+          {
+            "text": " und danach.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "[Grafik nicht übernommen: Fremdbild]",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "[Grafik nicht übernommen: Vektorgrafik]",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "images": [
+    "Abbildungen/image1.png (93 Byte)"
+  ],
+  "settingsPatch": {
+    "columns": 1,
+    "margins": {
+      "bottom": 25.4,
+      "left": 25.4,
+      "right": 25.4,
+      "top": 25.4
+    },
+    "orientation": "portrait",
+    "paperFormat": "a4",
+    "paragraphStyle": "skip"
+  },
+  "warnings": [
+    "Externes Bild nicht geladen (nur eingebettete Bilder werden übernommen)",
+    "Bildformat „EMF“ nicht unterstützt (bitte als PNG/JPG neu einfügen)"
+  ]
+}

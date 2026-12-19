@@ -1,0 +1,33 @@
+% Synthetisches Testdokument: aufeinanderfolgende und verschachtelte unbekannte Befehle/Umgebungen.
+\documentclass{article}
+\usepackage[utf8]{inputenc}
+\newcommand{\meinbefehl}[1]{\textbf{#1}}
+
+\begin{document}
+\section{Unbekanntes}
+
+Normaler Absatz vor den Blöcken.
+
+\fantasiebefehl[opt]{Argument eins}{Argument zwei}
+\zweiterfantasiebefehl{noch ein Argument}
+\dritterbefehl*
+
+\begin{seltsameumgebung}[Parameter]
+  Inhalt mit \innerer{Befehl} und
+  \begin{verschachtelteumgebung}
+    tiefer Inhalt $x^2$
+    \begin{nochtiefer}
+      ganz innen \unbekannt{a}{b}
+    \end{nochtiefer}
+  \end{verschachtelteumgebung}
+  Ende des Inhalts.
+\end{seltsameumgebung}
+
+\begin{andereumgebung}
+  direkt dahinter
+\end{andereumgebung}
+\meinbefehl{Text}
+
+Absatz mit \inlinefantasie{Wert} mitten im Satz.
+
+\end{document}

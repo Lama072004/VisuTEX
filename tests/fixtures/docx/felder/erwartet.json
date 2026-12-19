@@ -1,0 +1,169 @@
+{
+  "doc": {
+    "content": [
+      {
+        "attrs": {
+          "kind": "contents"
+        },
+        "type": "directoryBlock"
+      },
+      {
+        "attrs": {
+          "label": "sec:introduction",
+          "level": 1,
+          "numbered": false
+        },
+        "content": [
+          {
+            "text": "Introduction",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "See section ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "kind": "ref",
+              "label": "sec:introduction"
+            },
+            "type": "crossReference"
+          },
+          {
+            "text": " and table ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "kind": "ref",
+              "label": "tab:results"
+            },
+            "type": "crossReference"
+          },
+          {
+            "text": ", also Missing. Page 7, ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "href": "https://example.org/"
+                },
+                "type": "link"
+              }
+            ],
+            "text": "web",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "caption": "Results",
+          "label": "tab:results"
+        },
+        "content": [
+          {
+            "content": [
+              {
+                "attrs": {
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "a",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "b",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          }
+        ],
+        "type": "table"
+      },
+      {
+        "content": [
+          {
+            "text": "End of portrait section.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "breakType": "section",
+          "columns": 2,
+          "orientation": "landscape"
+        },
+        "type": "pageBreak"
+      },
+      {
+        "content": [
+          {
+            "text": "Two columns, landscape.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "images": [],
+  "settingsPatch": {
+    "columns": 1,
+    "language": "american",
+    "margins": {
+      "bottom": 25.4,
+      "left": 25.4,
+      "right": 25.4,
+      "top": 25.4
+    },
+    "orientation": "portrait",
+    "paperFormat": "letter",
+    "paragraphStyle": "skip"
+  },
+  "warnings": [
+    "Querverweis ohne erkennbares Ziel als Text übernommen"
+  ]
+}

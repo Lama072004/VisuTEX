@@ -5,9 +5,13 @@
  * Die Seiten selbst (weiße Blätter, Kopf-/Fußzeile) zeichnet die App hinter dem
  * Editor anhand von `pageCount`.
  *
- * Ablauf einer Messung (entprellt): Abstandshalter entfernen → natürliche
- * Positionen messen → Umbrüche berechnen → Abstandshalter setzen. Beides
- * geschieht synchron im selben Frame, daher ohne Flackern.
+ * Ablauf einer Messung (entprellt): Die Abstandshalter bleiben stehen; ihre Höhe
+ * wird aus den gemessenen Positionen herausgerechnet (→ natürliche Lage), daraus
+ * folgen die Umbrüche, und nur bei Abweichungen werden sie neu gesetzt. So kostet
+ * Tippen kein zweites Layout des ganzen Dokuments.
+ * Ausnahme: Kann sich der Zeilenfall ändern (Breite, Schrift, Bild geladen) oder
+ * wurde ein Absatz mit Umbruch mitten im Text bearbeitet, werden zuerst alle
+ * Abstandshalter entfernt. Das geschieht synchron im selben Frame, ohne Flackern.
  */
 import { Extension } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
@@ -138,15 +142,64 @@ type Measured = Unit & { top: number; bottom: number; anchorPos: number; anchorT
 
 const isFrontmatter = (container: Container) => container.depth === 0 && container.node.type.name === "frontmatterBlock";
 
+/** Größter senkrechter Rand entlang der Kette erster bzw. letzter Kindblöcke (er fällt nach außen durch). */
+function collapsingMargin(element: Element | null, side: "Top" | "Bottom"): number {
+  let margin = 0;
+  while (element) {
+    const style = getComputedStyle(element);
+    if (style.display.startsWith("inline")) break;
+    margin = Math.max(margin, parseFloat(style[`margin${side}`]) || 0);
+    if (parseFloat(style[`padding${side}`]) > 0 || parseFloat(style[`border${side}Width`]) > 0) break;
+    element = side === "Top" ? element.firstElementChild : element.lastElementChild;
+  }
+  return margin;
+}
+
+/** Um wie viel ein Abstandshalter alles Folgende tatsächlich nach unten schiebt. */
+function gapEffect(gap: Element, height: number): number {
+  const before = gap.previousElementSibling;
+  const after = gap.nextElementSibling;
+  // Zwischen Tabellenzeilen kommt eine Rahmenlinie dazu (`border-collapse`): Abstand direkt messen
+  if (gap.tagName === "TR") return before && after ? after.getBoundingClientRect().top - before.getBoundingClientRect().bottom : height;
+  if (gap.classList.contains("vtx-page-gap-inline")) return height;
+  // Ränder ober- und unterhalb fallen ohne den Halter zusammen, mit ihm addieren sie sich
+  return height + Math.min(collapsingMargin(before, "Bottom"), collapsingMargin(after, "Top"));
+}
+
+/** Rechnet die vorhandenen Abstandshalter aus gemessenen y-Koordinaten heraus. */
+function gapShift(root: HTMLElement): (clientY: number) => number {
+  const gaps = Array.from(root.querySelectorAll(".vtx-page-gap"), (element) => {
+    const rect = element.getBoundingClientRect();
+    return { top: rect.top, height: rect.height, effect: rect.height > 0 ? gapEffect(element, rect.height) : 0 };
+  })
+    .filter((gap) => gap.height > 0)
+    .sort((a, b) => a.top - b.top);
+  const above: number[] = [];
+  gaps.reduce((sum, gap, index) => (above[index] = sum + gap.effect), 0);
+  return (clientY) => {
+    // Alle Halter zählen, die deutlich über der Stelle beginnen. Der Spielraum fängt Zeilenkästen und
+    // Ränder auf, die sich um wenige Pixel überlappen.
+    let low = 0;
+    let high = gaps.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (gaps[middle].top + Math.min(gaps[middle].height / 2, 6) < clientY) low = middle + 1;
+      else high = middle;
+    }
+    return low > 0 ? above[low - 1] : 0;
+  };
+}
+
 /**
- * Berechnet Umbrüche aus der natürlichen Lage (ohne Abstandshalter).
+ * Berechnet Umbrüche aus der natürlichen Lage (Abstandshalter herausgerechnet).
  * Gibt außerdem Seitenzahl und Kapitel je Seite zurück.
  */
 function computeBreaks(view: EditorView, geometry: PageGeometry): { breaks: Break[]; pages: PageInfo[] } {
   const root = view.dom as HTMLElement;
   const rootRect = root.getBoundingClientRect();
   const scale = root.offsetHeight > 0 ? rootRect.height / root.offsetHeight : 1;
-  const toLocal = (clientY: number) => (clientY - rootRect.top) / (scale || 1);
+  const shiftAbove = gapShift(root);
+  const toLocal = (clientY: number) => (clientY - shiftAbove(clientY) - rootRect.top) / (scale || 1);
   const contentHeight = Math.max(50, geometry.pageHeight - geometry.marginTop - geometry.marginBottom);
   const pitch = geometry.pageHeight + geometry.gap;
 
@@ -332,6 +385,11 @@ function findLineBreak(
  */
 function placeCaretAfterGap(view: EditorView) {
   if (!view.state.selection.empty) return;
+  // Nur direkt an einem Zeilen-Umbruch nötig. Die DOM-Auswahl abzufragen erzwingt ein Layout des ganzen
+  // Dokuments – bei jedem Tastendruck wäre das auf schwachen Rechnern deutlich spürbar.
+  const head = view.state.selection.head;
+  const atGap = paginationKey.getState(view.state)?.breaks.some((entry) => entry.inline && Math.abs(entry.pos - head) <= 1);
+  if (!atGap) return;
   const selection = view.dom.ownerDocument.getSelection();
   if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) return;
   const { anchorNode, anchorOffset } = selection;
@@ -358,6 +416,8 @@ export type PaginationStorage = {
   geometry: PageGeometry;
   listeners: Set<(pages: PageInfo[]) => void>;
   remeasure: () => void;
+  /** Misst neu und löst auf, sobald dieser Paginierungslauf fertig ist (höchstens nach 1 s). */
+  settled: () => Promise<void>;
 };
 
 declare module "@tiptap/core" {
@@ -380,6 +440,7 @@ export const Pagination = Extension.create({
       geometry: { enabled: false, pageHeight: 1123, marginTop: 94, marginBottom: 94, gap: 24, chapterNewPage: true },
       listeners: new Set(),
       remeasure: () => undefined,
+      settled: () => Promise.resolve(),
     };
   },
 
@@ -426,11 +487,14 @@ export const Pagination = Extension.create({
         view: (view) => {
           let timer: number | undefined;
           let measuring = false;
-          // Seit dem letzten Messlauf geänderte oberste Blöcke (Indizes); `force`: alles neu messen
-          // (Bild geladen, Größe/Geometrie geändert, Blöcke eingefügt oder entfernt …).
+          // Seit dem letzten Messlauf geänderte oberste Blöcke (Indizes und DOM-Elemente).
+          // `reflow`: der Zeilenfall kann sich überall geändert haben (Breite, Geometrie, Schrift, Bild) →
+          // Abstandshalter entfernen und frisch messen. `structural`: Blöcke eingefügt/entfernt → nicht überspringen.
           let dirtyFrom = Infinity;
           let dirtyTo = -1;
-          let force = true;
+          let reflow = true;
+          let structural = false;
+          const dirtyBlocks = new Set<Element>();
           // Höhen der obersten Blöcke nach dem letzten Lauf (mit Abstandshaltern) und Blöcke mit Zeilen-Umbruch
           let heights: number[] = [];
           let splitBlocks = new Set<number>();
@@ -444,7 +508,7 @@ export const Pagination = Extension.create({
           /** Nur Text in Blöcken geändert, deren Höhe gleich blieb? Dann bleiben alle Umbrüche gültig. */
           const canSkip = () => {
             const doc = view.state.doc;
-            if (force || dirtyTo < 0 || heights.length !== doc.childCount) return false;
+            if (reflow || structural || dirtyTo < 0 || heights.length !== doc.childCount) return false;
             let same = true;
             doc.forEach((node, offset, index) => {
               if (!same || index < dirtyFrom || index > dirtyTo) return;
@@ -459,11 +523,43 @@ export const Pagination = Extension.create({
             heights = [];
             doc.forEach((_node, offset) => heights.push(blockHeight(offset)));
             splitBlocks = new Set(breaks.filter((entry) => entry.inline).map((entry) => doc.resolve(Math.min(entry.pos, doc.content.size)).index(0)));
+            clearDirty();
+            reflow = false;
+          };
+          const clearDirty = () => {
             dirtyFrom = Infinity;
             dirtyTo = -1;
-            force = false;
+            structural = false;
+            dirtyBlocks.clear();
           };
-          const run = () => {
+          /**
+           * Steckt in einem bearbeiteten (oder in der Höhe veränderten) Block ein Zeilen-Umbruch? Dann
+           * erzwingt der alte Halter einen Zeilenwechsel, der natürlich vielleicht woanders läge.
+           */
+          const touchesLineBreak = () => {
+            const changed = new Set(dirtyBlocks);
+            const doc = view.state.doc;
+            if (heights.length === doc.childCount) {
+              doc.forEach((_node, offset, index) => {
+                if (blockHeight(offset) === heights[index]) return;
+                const element = view.nodeDOM(offset);
+                if (element instanceof Element) changed.add(element);
+              });
+            }
+            return Array.from(changed).some((element) => element.isConnected && element.querySelector(".vtx-page-gap-inline") !== null);
+          };
+          /** Stehen die Abstandshalter schon genau so da, wie sie gerade berechnet wurden? */
+          const alreadyPlaced = (breaks: Break[]) => {
+            const state = paginationKey.getState(view.state);
+            if (!state || !sameBreaks(breaks, state.breaks)) return false;
+            // Beim Löschen können Widgets verschwinden, ihre Einträge aber bleiben → Positionen vergleichen
+            const placed = state.decorations.find().map((decoration) => decoration.from).sort((a, b) => a - b);
+            const wanted = breaks.map((entry) => entry.pos).sort((a, b) => a - b);
+            return placed.length === wanted.length && placed.every((pos, index) => pos === wanted[index]);
+          };
+          const waiters: Array<() => void> = [];
+          const flush = () => waiters.splice(0).forEach((resolve) => resolve());
+          const measure = () => {
             timer = undefined;
             if (measuring || !view.dom.isConnected) return;
             const geometry = storage.geometry;
@@ -474,15 +570,16 @@ export const Pagination = Extension.create({
               return;
             }
             if (canSkip()) {
-              dirtyFrom = Infinity;
-              dirtyTo = -1;
+              clearDirty();
               return;
             }
             measuring = true;
             try {
-              if (current.length) view.dispatch(view.state.tr.setMeta(paginationKey, { breaks: [] }).setMeta("addToHistory", false));
+              if (current.length && (reflow || touchesLineBreak())) {
+                view.dispatch(view.state.tr.setMeta(paginationKey, { breaks: [] }).setMeta("addToHistory", false));
+              }
               const { breaks, pages } = computeBreaks(view, geometry);
-              if (!sameBreaks(breaks, [])) {
+              if (!alreadyPlaced(breaks)) {
                 view.dispatch(view.state.tr.setMeta(paginationKey, { breaks }).setMeta("addToHistory", false));
               }
               publish(pages);
@@ -491,18 +588,38 @@ export const Pagination = Extension.create({
               measuring = false;
             }
           };
+          const run = () => {
+            try {
+              measure();
+            } finally {
+              flush();
+            }
+          };
           const schedule = (delay = 120, full = true) => {
-            if (full) force = true;
+            if (full) reflow = true;
             if (timer !== undefined) window.clearTimeout(timer);
             timer = window.setTimeout(run, delay);
           };
           storage.remeasure = () => schedule(0);
+          storage.settled = () =>
+            new Promise<void>((resolve) => {
+              waiters.push(resolve);
+              window.setTimeout(resolve, 1000);
+              schedule(0);
+            });
           // Beim Fokussieren setzt der Browser die Auswahl neu → Cursor an Seitengrenzen korrigieren
           const onFocus = () => window.requestAnimationFrame(() => placeCaretAfterGap(view));
           view.dom.addEventListener("focus", onFocus);
           const onLoad = () => schedule(60);
           view.dom.addEventListener("load", onLoad, true);
-          const resize = new ResizeObserver(() => schedule(80));
+          // Nur eine andere Breite ändert den Zeilenfall; die Höhe ändert sich schon durch Text und Halter
+          let width = 0;
+          const resize = new ResizeObserver((entries) => {
+            const next = Math.round(entries[entries.length - 1]?.contentRect.width ?? width);
+            const changed = next !== width;
+            width = next;
+            schedule(80, changed);
+          });
           resize.observe(view.dom);
           if (document.fonts?.ready) void document.fonts.ready.then(() => schedule(0));
           schedule(0);
@@ -515,13 +632,22 @@ export const Pagination = Extension.create({
               // Geänderten Bereich auf oberste Blöcke abbilden; andere Blockzahl → alles neu messen
               const start = previousState.doc.content.findDiffStart(doc.content);
               const end = previousState.doc.content.findDiffEnd(doc.content);
-              if (start === null || !end || doc.childCount !== previousState.doc.childCount) {
+              if (start === null || !end || doc.childCount === 0) {
                 schedule();
                 return;
               }
+              if (doc.childCount !== previousState.doc.childCount) structural = true;
               const clamp = (pos: number) => Math.max(0, Math.min(pos, doc.content.size));
-              dirtyFrom = Math.min(dirtyFrom, doc.resolve(clamp(start)).index(0));
-              dirtyTo = Math.max(dirtyTo, doc.resolve(clamp(Math.max(start, end.b))).index(0));
+              const indexAt = (pos: number) => Math.min(doc.resolve(clamp(pos)).index(0), doc.childCount - 1);
+              const from = indexAt(start);
+              const to = indexAt(Math.max(start, end.b));
+              dirtyFrom = Math.min(dirtyFrom, from);
+              dirtyTo = Math.max(dirtyTo, to);
+              doc.forEach((_node, offset, index) => {
+                if (index < from || index > to) return;
+                const element = updatedView.nodeDOM(offset);
+                if (element instanceof Element) dirtyBlocks.add(element);
+              });
               schedule(120, false);
             },
             destroy: () => {
@@ -530,6 +656,8 @@ export const Pagination = Extension.create({
               view.dom.removeEventListener("focus", onFocus);
               resize.disconnect();
               storage.remeasure = () => undefined;
+              storage.settled = () => Promise.resolve();
+              flush();
             },
           };
         },

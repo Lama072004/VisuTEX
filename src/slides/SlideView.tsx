@@ -6,7 +6,8 @@
 import { memo, useMemo } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { renderMath } from "../latex/miniRender";
-import { PT, hasText, slideSize } from "./model";
+import { documentLanguage } from "../latex/languages";
+import { PT, hasText, isMasterSlide, slideSize } from "./model";
 import type { Slide, SlideDeck, SlideElement } from "./model";
 import { slideTextHtml } from "./textExtensions";
 
@@ -103,6 +104,22 @@ function FormulaContent({ element, scale }: { element: SlideElement; scale: numb
   return <div className="slide-formula" style={{ fontSize: element.fontSize * PT * scale, color: element.color || undefined }} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+function TableContent({ element, scale }: { element: SlideElement; scale: number }) {
+  return (
+    <table className="slide-table" style={{ fontSize: element.fontSize * PT * scale, color: element.color || undefined }}>
+      <tbody>
+        {(element.cells ?? []).map((row, r) => (
+          <tr key={r} className={element.header && r === 0 ? "head" : undefined}>
+            {row.map((cell, c) => (
+              <td key={c}>{cell}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 export function elementStyle(element: SlideElement, scale: number): CSSProperties {
   return {
     left: element.x * scale,
@@ -111,6 +128,79 @@ export function elementStyle(element: SlideElement, scale: number): CSSPropertie
     height: element.h * scale,
     transform: element.rotation ? `rotate(${element.rotation}deg)` : undefined,
   };
+}
+
+/** Wie `is_dark` im Export: dunkler Folienhintergrund (`#rrggbb`). */
+function isDark(color: string): boolean {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
+  if (!match) return false;
+  const [r, g, b] = match.slice(1).map((part) => parseInt(part, 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b < 110;
+}
+
+/** Feste Elemente des Layouts (nicht auswählbar) und Fußzeile. */
+function Decorations({ slide, deck, scale }: { slide: Slide; deck: SlideDeck; scale: number }) {
+  const layout = deck.layouts?.find((item) => item.id === slide.layout);
+  if (!layout) return null;
+  const master = isMasterSlide(slide);
+  const { footer } = layout;
+  const position = deck.slides.findIndex((item) => item.id === slide.id);
+  const number = master ? "#" : String(deck.slides.slice(0, position + 1).filter((item) => !item.hidden).length);
+  const date = deck.date || new Date().toLocaleDateString(documentLanguage(deck.language).bcp47, { day: "numeric", month: "long", year: "numeric" });
+  return (
+    <>
+      {/* in der Master-Ansicht sind die festen Elemente selbst Teil der Folie */}
+      {!master &&
+        layout.fixed.map((element) => (
+          <div key={element.id} className={`slide-element decoration kind-${element.kind}`} style={{ ...elementStyle(element, scale), color: isDark(slide.background) ? "#ffffff" : undefined }}>
+            <ElementBody element={element} deck={deck} scale={scale} />
+          </div>
+        ))}
+      {(footer.date || footer.text || footer.number) && (
+        <div className="slide-footer" style={{ fontSize: 9 * PT * scale, bottom: 3 * scale, left: 6 * scale, right: 6 * scale, color: isDark(slide.background) ? "#ffffff" : undefined }}>
+          <span>{footer.date ? date : ""}</span>
+          <span>{footer.text}</span>
+          <span>{footer.number ? number : ""}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+type BodyProps = {
+  element: SlideElement;
+  deck: SlideDeck;
+  scale: number;
+  isEditing?: boolean;
+  editor?: ReactNode;
+  placeholder?: string | null;
+};
+
+function ElementBody({ element, deck, scale, isEditing = false, editor, placeholder = null }: BodyProps) {
+  const textCapable = element.kind === "text" || element.kind === "shape";
+  const empty = textCapable && !hasText(element.content);
+  return (
+    <>
+      {element.kind === "shape" && <ShapeGraphic element={element} scale={scale} accent={deck.theme.accent} />}
+      {element.kind === "text" && (element.fill || element.stroke) && <ShapeGraphic element={{ ...element, shape: element.shape || "rect" }} scale={scale} accent={deck.theme.accent} />}
+      {element.kind === "image" && element.src && <img className="slide-image" src={element.src} alt="" draggable={false} />}
+      {element.kind === "tikz" &&
+        (element.src ? <img className="slide-image" src={element.src} alt="" draggable={false} /> : <div className="slide-object-missing">TikZ</div>)}
+      {element.kind === "table" && <TableContent element={element} scale={scale} />}
+      {element.kind === "formula" && <FormulaContent element={element} scale={scale} />}
+      {textCapable && element.shape !== "line" && element.shape !== "arrow" && (
+        <div className={`slide-text valign-${element.verticalAlign}`} style={{ padding: element.padding * scale, color: element.color || undefined }}>
+          {isEditing ? (
+            <div className="slide-text-content" style={{ fontSize: element.fontSize * PT * scale }}>{editor}</div>
+          ) : placeholder !== null ? (
+            <div className="slide-placeholder" style={{ fontSize: element.fontSize * PT * scale }}>{placeholder}</div>
+          ) : (
+            !empty && <TextContent element={element} scale={scale} />
+          )}
+        </div>
+      )}
+    </>
+  );
 }
 
 export const SlideView = memo(function SlideView({ slide, deck, scale, editing = false, editingId = null, editor, placeholderText, className, children }: Props) {
@@ -125,36 +215,27 @@ export const SlideView = memo(function SlideView({ slide, deck, scale, editing =
   };
   return (
     <div className={`slide-view${className ? ` ${className}` : ""}`} style={style}>
+      <Decorations slide={slide} deck={deck} scale={scale} />
       {slide.elements.map((element) => {
         const textCapable = element.kind === "text" || element.kind === "shape";
         const isEditing = editingId === element.id;
-        const empty = textCapable && !hasText(element.content);
-        const showPlaceholder = editing && !isEditing && empty && element.role !== "";
+        const showPlaceholder = editing && !isEditing && textCapable && !hasText(element.content) && element.role !== "";
         return (
           <div
             key={element.id}
             className={`slide-element kind-${element.kind}${showPlaceholder ? " placeholder" : ""}${editing && element.kind === "text" && !element.fill && !element.stroke ? " outline-hint" : ""}`}
             data-element-id={element.id}
+            data-reveal={editing && (element.reveal ?? 0) >= 2 ? element.reveal : undefined}
             style={elementStyle(element, scale)}
           >
-            {element.kind === "shape" && <ShapeGraphic element={element} scale={scale} accent={deck.theme.accent} />}
-            {element.kind === "text" && (element.fill || element.stroke) && <ShapeGraphic element={{ ...element, shape: element.shape || "rect" }} scale={scale} accent={deck.theme.accent} />}
-            {element.kind === "image" && element.src && <img className="slide-image" src={element.src} alt="" draggable={false} />}
-            {element.kind === "formula" && <FormulaContent element={element} scale={scale} />}
-            {textCapable && element.shape !== "line" && element.shape !== "arrow" && (
-              <div
-                className={`slide-text valign-${element.verticalAlign}`}
-                style={{ padding: element.padding * scale, color: element.color || undefined }}
-              >
-                {isEditing ? (
-                  <div className="slide-text-content" style={{ fontSize: element.fontSize * PT * scale }}>{editor}</div>
-                ) : showPlaceholder ? (
-                  <div className="slide-placeholder" style={{ fontSize: element.fontSize * PT * scale }}>{placeholderText?.(element)}</div>
-                ) : (
-                  !empty && <TextContent element={element} scale={scale} />
-                )}
-              </div>
-            )}
+            <ElementBody
+              element={element}
+              deck={deck}
+              scale={scale}
+              isEditing={isEditing}
+              editor={editor}
+              placeholder={showPlaceholder ? (placeholderText?.(element) ?? "") : null}
+            />
           </div>
         );
       })}

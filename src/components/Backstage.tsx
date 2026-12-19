@@ -6,9 +6,14 @@ import type { ReactNode } from "react";
 import {
   ArrowLeft,
   FileArchive,
+  BookOpen,
   FileDown,
+  Globe,
+  Hash,
+  Mails,
   FilePlus,
   FileText,
+  FileType,
   FolderOpen,
   LayoutTemplate,
   GraduationCap,
@@ -40,6 +45,10 @@ export type AppPrefs = {
   autosave: boolean;
   allowOnline: boolean;
   autoCompile: boolean;
+  /** Verknüpfte Daten (CSV/Excel) beim Öffnen automatisch aktualisieren */
+  autoUpdateData: boolean;
+  /** Rechtschreibprüfung mit System-Wörterbüchern */
+  spellcheck: boolean;
   /** Speicherort für online nachgeladene TeX-Pakete (leer = Standard im App-Datenordner). */
   packageCacheDir: string;
   /** Eigene TeX-Bundle-Datei statt der mitgelieferten (leer = mitgeliefert). */
@@ -57,6 +66,14 @@ export type AppPrefs = {
   /** Verlauf einzelner .tex-Dateien: App-Datenordner, Ordner neben dem Dokument oder eigener Ordner */
   versionLocation: "app" | "beside" | "custom";
   versionDir: string;
+  /** Sicherungsordner für die automatische Sicherung gespeicherter Dokumente (leer = aus). */
+  backupDir: string;
+  /** Abstand der automatischen Sicherung in Minuten. */
+  backupMinutes: number;
+  /** Name für Änderungen und Kommentare (Änderungen nachverfolgen, PDF-Notizen) */
+  reviewerName: string;
+  /** Kürzel für Änderungen (`id` im Paket changes): Buchstaben/Ziffern */
+  reviewerInitials: string;
 };
 
 export type RecentFile = { path: string; name: string; openedAt: number };
@@ -107,10 +124,14 @@ type Props = {
   onSaveAs: () => void;
   onExportTex: () => void;
   onExportZip: () => void;
+  onExportDocx: () => void;
+  onExportWeb: (format: "html" | "md" | "epub") => void;
+  onExportSerial: () => void;
   onExportPdf: () => void;
   onAddonsChanged: () => void;
   onChoosePackageDir: () => void;
   onChooseVersionDir: () => void;
+  onChooseBackupDir: () => void;
   onChooseBundle: () => void;
   onSystemCheck: () => void;
   onClose: () => void;
@@ -200,7 +221,7 @@ export function Backstage(props: Props) {
       {templates.map((template) => (
         <button key={`${template.source}-${template.id}`} type="button" className="template-card" onClick={() => props.onNew(template)}>
           <div className={`template-thumb thumb-${template.id}`}>
-            {template.id === "abschlussarbeit" || template.id === "projektbericht-englisch" ? <GraduationCap size={34} /> : <FileText size={34} />}
+            {["abschlussarbeit", "projektbericht-englisch", "seminararbeit", "laborprotokoll", "praktikumsbericht"].includes(template.id) ? <GraduationCap size={34} /> : <FileText size={34} />}
           </div>
           <strong>{t(template.name)}</strong>
           <small>{t(template.description)}</small>
@@ -282,7 +303,7 @@ export function Backstage(props: Props) {
             <button type="button" className="primary big" onClick={() => props.onOpen()}>
               <FolderOpen size={18} /> {t("Datei auswählen …")}
             </button>
-            <p className="muted">{t("VisuTeX-Projekte (.visutex, ältere .json), LaTeX-Dateien (.tex) aus beliebigen Quellen und Präsentationen (.vtxslides).")}</p>
+            <p className="muted">{t("VisuTeX-Projekte (.visutex, ältere .json), LaTeX-Dateien (.tex) aus beliebigen Quellen, Word-Dokumente (.docx, werden als neues Dokument übernommen) und Präsentationen (.vtxslides).")}</p>
             <h2>{t("Zuletzt verwendet")}</h2>
             <RecentList recent={props.recent} onOpen={props.onOpen} />
           </>
@@ -314,6 +335,31 @@ export function Backstage(props: Props) {
                 <FileArchive size={28} />
                 <strong>{t("LaTeX-Projekt (ZIP)")}</strong>
                 <small>{t("Eine ZIP-Datei mit .tex, Bildern und Literatur – zum Hochladen bei Overleaf oder für jeden anderen LaTeX-Editor.")}</small>
+              </button>
+              <button type="button" className="export-card" onClick={props.onExportDocx}>
+                <FileType size={28} />
+                <strong>{t("Word-Dokument (.docx)")}</strong>
+                <small>{t("Für Betreuer und Kollegen ohne LaTeX: Text, Tabellen, Bilder, Formeln, Fußnoten, Kommentare und Änderungen als bearbeitbare Word-Elemente.")}</small>
+              </button>
+              <button type="button" className="export-card" onClick={() => props.onExportWeb("html")}>
+                <Globe size={28} />
+                <strong>{t("Webseite (.html)")}</strong>
+                <small>{t("Eine Datei mit Bildern und Formeln – zum Lesen im Browser oder Veröffentlichen.")}</small>
+              </button>
+              <button type="button" className="export-card" onClick={() => props.onExportWeb("epub")}>
+                <BookOpen size={28} />
+                <strong>{t("E-Book (.epub)")}</strong>
+                <small>{t("Für Lesegeräte und Tablets, mit Inhaltsverzeichnis und einem Kapitel je Abschnitt.")}</small>
+              </button>
+              <button type="button" className="export-card" onClick={() => props.onExportWeb("md")}>
+                <Hash size={28} />
+                <strong>{t("Markdown (.md)")}</strong>
+                <small>{t("Schlichter Text mit Überschriften, Listen, Tabellen und Formeln als TeX.")}</small>
+              </button>
+              <button type="button" className="export-card" onClick={props.onExportSerial}>
+                <Mails size={28} />
+                <strong>{t("Serienbriefe (viele PDFs)")}</strong>
+                <small>{t("Je Zeile einer CSV- oder Excel-Datei ein PDF; Platzhalter wie {{Name}} im Text werden ersetzt.")}</small>
               </button>
               <button type="button" className="export-card" onClick={props.onExportPdf}>
                 <FileDown size={28} />
@@ -390,6 +436,26 @@ export function Backstage(props: Props) {
                 <input type="color" value={prefs.accent} onChange={(event) => setPref({ accent: event.currentTarget.value })} />
               </label>
               <span />
+              <label className="form-field">
+                <span>{t("Name für Änderungen und Kommentare")}</span>
+                <input
+                  type="text"
+                  value={prefs.reviewerName}
+                  maxLength={100}
+                  placeholder={t("z. B. Anna Beispiel")}
+                  onChange={(event) => setPref({ reviewerName: event.currentTarget.value })}
+                />
+              </label>
+              <label className="form-field">
+                <span>{t("Kürzel (Buchstaben und Ziffern)")}</span>
+                <input
+                  type="text"
+                  value={prefs.reviewerInitials}
+                  maxLength={16}
+                  placeholder={t("z. B. AB")}
+                  onChange={(event) => setPref({ reviewerInitials: event.currentTarget.value.replace(/[^A-Za-z0-9]/g, "") })}
+                />
+              </label>
               <label className="checkbox form-checkbox span-2">
                 <input type="checkbox" checked={prefs.autosave} onChange={(event) => setPref({ autosave: event.currentTarget.checked })} />
                 {t("Wiederherstellungsdaten automatisch sichern")}
@@ -435,6 +501,23 @@ export function Backstage(props: Props) {
                 </span>
               </div>
               <div className="form-field span-2">
+                <span>{t("Automatische Sicherung in eigenen Ordner (gespeicherte Dokumente mit ungespeicherten Änderungen)")}</span>
+                <span className="path-field">
+                  <code>{prefs.backupDir || t("aus (kein Sicherungsordner gewählt)")}</code>
+                  <button type="button" className="small" onClick={props.onChooseBackupDir}>{t("Ändern …")}</button>
+                  {prefs.backupDir && (
+                    <button type="button" className="small" onClick={() => setPref({ backupDir: "" })}>{t("Ausschalten")}</button>
+                  )}
+                  {prefs.backupDir && (
+                    <select value={prefs.backupMinutes} onChange={(event) => setPref({ backupMinutes: Number(event.currentTarget.value) })}>
+                      {[1, 2, 5, 10, 15, 30].map((minutes) => (
+                        <option key={minutes} value={minutes}>{t("alle {n} Minuten").replace("{n}", String(minutes))}</option>
+                      ))}
+                    </select>
+                  )}
+                </span>
+              </div>
+              <div className="form-field span-2">
                 <span>{t("Speicherort für nachgeladene TeX-Pakete")}</span>
                 <span className="path-field">
                   <code>{prefs.packageCacheDir || t("Standard (App-Datenordner)")}</code>
@@ -463,7 +546,10 @@ export function Backstage(props: Props) {
             <p>{t("WYSIWYG-LaTeX-Editor mit eingebauter TeX-Engine (Tectonic).")}</p>
             <dl className="info-list">
               <dt>{t("Version")}</dt>
-              <dd>{props.appInfo?.version ?? "–"}</dd>
+              <dd>
+                {props.appInfo?.version ?? "–"}
+                {props.appInfo?.updateTestfeed && <strong> · {t("Testversion (lokaler Update-Feed)")}</strong>}
+              </dd>
               {props.setup && (
                 <>
                   <dt>{t("Installation")}</dt>

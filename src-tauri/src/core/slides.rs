@@ -15,6 +15,7 @@ use super::preamble::{self, Usage};
 use super::settings::DocumentSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 
 pub const FORMAT: &str = "visutex-slides";
 
@@ -33,14 +34,52 @@ pub struct SlideDeck {
     pub aspect: String,
     pub theme: SlideTheme,
     pub grid: SlideGrid,
+    /// Folienmaster (leer bei Dateien der Version 1)
+    pub layouts: Vec<SlideLayout>,
     pub slides: Vec<Slide>,
+    /// Gesetzt bei geöffneten fremden Beamer-Dokumenten (`core::beamer`): Präambel und Rest bleiben wörtlich
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beamer: Option<BeamerSource>,
+}
+
+/// Wörtlicher Rest eines geöffneten Beamer-Dokuments.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BeamerSource {
+    /// Alles bis einschließlich `\begin{document}`
+    pub preamble: String,
+    /// Alles hinter der letzten Folie (mit `\end{document}`)
+    pub tail: String,
+    /// Ordner der Originaldatei (relative Bilder beim Setzen)
+    pub source_dir: String,
+}
+
+/// Fußzeile eines Layouts.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SlideFooter {
+    pub number: bool,
+    pub date: bool,
+    pub text: String,
+}
+
+/// Layout des Folienmasters: Platzhalter (ihre Werte stehen aufgelöst in den Folien), feste
+/// Elemente und Fußzeile (beide werden je Layout zu einem Makro).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SlideLayout {
+    pub id: String,
+    pub name: String,
+    pub placeholders: Vec<SlideElement>,
+    pub fixed: Vec<SlideElement>,
+    pub footer: SlideFooter,
 }
 
 impl Default for SlideDeck {
     fn default() -> Self {
         Self {
             format: FORMAT.into(),
-            version: 1,
+            version: 2,
             title: String::new(),
             subtitle: String::new(),
             author: String::new(),
@@ -49,7 +88,9 @@ impl Default for SlideDeck {
             aspect: "16:9".into(),
             theme: SlideTheme::default(),
             grid: SlideGrid::default(),
+            layouts: Vec::new(),
             slides: Vec::new(),
+            beamer: None,
         }
     }
 }
@@ -102,11 +143,20 @@ impl Default for SlideGrid {
 #[serde(rename_all = "camelCase", default)]
 pub struct Slide {
     pub id: String,
+    /// Kennung des Layouts (leer: ohne)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub layout: String,
     /// Eigener Hintergrund (leer = Design)
     pub background: String,
     pub notes: String,
     pub hidden: bool,
     pub elements: Vec<SlideElement>,
+    /// Beamer-Dokument: wörtlicher Code des Rahmens (`\begin{frame}…\end{frame}`); leer bei freien Folien
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub frame: String,
+    /// Beamer-Dokument: wörtlicher Text zwischen der vorigen Folie und diesem Rahmen
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub before: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -145,6 +195,34 @@ pub struct SlideElement {
     pub latex: String,
     /// Platzhalter-Rolle aus dem Folienlayout: `title` | `subtitle` | `body` | ``
     pub role: String,
+    /// Gruppen-Kennung (nur für den Editor; der Export braucht sie nicht)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// Lage und Größe im Editor gesperrt
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    /// Platzhalter des Layouts, von dem das Element erbt
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub inherit: String,
+    /// Diagramm/Skizze (`kind` = `tikz`): Inhalt der Bildumgebung
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub code: String,
+    /// `tikzpicture` | `circuitikz`
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub environment: String,
+    /// Tabelle (`kind` = `table`): Zeilen mit Zellentexten
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<Vec<String>>,
+    /// erste Zeile der Tabelle ist eine Kopfzeile
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub header: bool,
+    /// Schrittweises Aufdecken: ab dem n-ten Klick (Überlagerung) sichtbar; 0 und 1 = von Anfang an
+    #[serde(skip_serializing_if = "is_zero")]
+    pub reveal: u32,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 impl Default for SlideElement {
@@ -171,6 +249,14 @@ impl Default for SlideElement {
             src: String::new(),
             latex: String::new(),
             role: String::new(),
+            group: String::new(),
+            locked: false,
+            inherit: String::new(),
+            code: String::new(),
+            environment: String::new(),
+            cells: Vec::new(),
+            header: false,
+            reveal: 0,
         }
     }
 }
@@ -215,26 +301,42 @@ pub fn sanitize(deck: &mut SlideDeck) {
     }
     deck.grid.size = deck.grid.size.min(20.0);
     let (width, height) = slide_size(&deck.aspect);
-    for slide in &mut deck.slides {
-        for element in &mut slide.elements {
-            let clamp = |value: f64, min: f64, max: f64, fallback: f64| {
-                if value.is_finite() {
-                    value.clamp(min, max)
-                } else {
-                    fallback
-                }
-            };
-            element.x = clamp(element.x, -width, 2.0 * width, 0.0);
-            element.y = clamp(element.y, -height, 2.0 * height, 0.0);
-            element.w = clamp(element.w, 0.0, 4.0 * width, 10.0);
-            element.h = clamp(element.h, 0.0, 4.0 * height, 10.0);
-            element.rotation = clamp(element.rotation, -360.0, 360.0, 0.0);
-            element.font_size = clamp(element.font_size, 4.0, 200.0, 18.0);
-            element.stroke_width = clamp(element.stroke_width, 0.0, 20.0, 1.0);
-            element.padding = clamp(element.padding, 0.0, 20.0, 2.0);
+    deck.layouts.truncate(50);
+    let elements = deck
+        .slides
+        .iter_mut()
+        .flat_map(|slide| slide.elements.iter_mut())
+        .chain(
+            deck.layouts
+                .iter_mut()
+                .flat_map(|layout| layout.placeholders.iter_mut().chain(&mut layout.fixed)),
+        );
+    for element in elements {
+        let clamp = |value: f64, min: f64, max: f64, fallback: f64| {
+            if value.is_finite() {
+                value.clamp(min, max)
+            } else {
+                fallback
+            }
+        };
+        element.x = clamp(element.x, -width, 2.0 * width, 0.0);
+        element.y = clamp(element.y, -height, 2.0 * height, 0.0);
+        element.w = clamp(element.w, 0.0, 4.0 * width, 10.0);
+        element.h = clamp(element.h, 0.0, 4.0 * height, 10.0);
+        element.rotation = clamp(element.rotation, -360.0, 360.0, 0.0);
+        element.font_size = clamp(element.font_size, 4.0, 200.0, 18.0);
+        element.stroke_width = clamp(element.stroke_width, 0.0, 20.0, 1.0);
+        element.reveal = element.reveal.min(20);
+        element.padding = clamp(element.padding, 0.0, 20.0, 2.0);
+        element.cells.truncate(MAX_TABLE_ROWS);
+        for row in &mut element.cells {
+            row.truncate(MAX_TABLE_COLUMNS);
         }
     }
 }
+
+const MAX_TABLE_ROWS: usize = 100;
+const MAX_TABLE_COLUMNS: usize = 20;
 
 fn number(value: f64) -> String {
     let rounded = (value * 100.0).round() / 100.0;
@@ -300,6 +402,7 @@ impl SlideExport<'_> {
         };
         let mut out = String::new();
         match element.kind.as_str() {
+            "table" => out.push_str(&self.table(element, &node_rotate)),
             "image" => {
                 let Some(file) = self.image_file(&element.src) else {
                     self.warnings.push(format!(
@@ -321,6 +424,9 @@ impl SlideExport<'_> {
                     return String::new();
                 }
                 self.exporter.usage.ams = true;
+                if latex.contains("\\ce{") {
+                    self.exporter.usage.mhchem = true;
+                }
                 let color = self
                     .colors
                     .name(&element.color)
@@ -446,6 +552,163 @@ impl SlideExport<'_> {
         format!("  \\path[{options}{rotate}] {path};\n")
     }
 
+    /// Elemente in Ebenen-Reihenfolge: gewöhnliche gemeinsam in einer Zeichenfläche, Diagramme und
+    /// Skizzen (eigene `tikzpicture`, nicht verschachtelbar) in eigenen Textblöcken dazwischen.
+    fn layers(
+        &mut self,
+        elements: &[SlideElement],
+        slide_number: usize,
+        (width, height): (f64, f64),
+        extra: &str,
+    ) -> String {
+        let mut out = String::new();
+        let mut body = String::new();
+        // ab dem n-ten Klick sichtbar: Beamer-Überlagerung `\only<n->` (jede Überlagerung ist eine PDF-Seite)
+        let reveal = |element: &SlideElement, code: String| {
+            if element.reveal >= 2 && !code.is_empty() {
+                format!("\\only<{}->{{%\n{code}}}\n", element.reveal)
+            } else {
+                code
+            }
+        };
+        for element in elements {
+            if element.kind == "tikz" {
+                if !body.is_empty() {
+                    out.push_str(&self.canvas(&body, width, height));
+                    body.clear();
+                }
+                let code = self.picture(element);
+                out.push_str(&reveal(element, code));
+            } else {
+                let code = self.element(element, slide_number);
+                body.push_str(&reveal(element, code));
+            }
+        }
+        body.push_str(extra);
+        if !body.is_empty() {
+            out.push_str(&self.canvas(&body, width, height));
+        }
+        out
+    }
+
+    /// Diagramm bzw. Skizze an seiner Stelle, auf die Elementgröße skaliert.
+    fn picture(&mut self, element: &SlideElement) -> String {
+        let code = element.code.trim();
+        if code.is_empty() || element.w < 1.0 || element.h < 1.0 {
+            return String::new();
+        }
+        let environment = if element.environment == "circuitikz" {
+            self.exporter.usage.circuitikz = true;
+            "circuitikz"
+        } else {
+            self.exporter.usage.tikz = true;
+            "tikzpicture"
+        };
+        if super::chart::uses_pgfplots(code) {
+            self.exporter.usage.pgfplots = true;
+        }
+        self.exporter.usage.graphics = true;
+        let mut picture = format!(
+            "\\resizebox{{{}mm}}{{{}mm}}{{\\begin{{{environment}}}\n{code}\n\\end{{{environment}}}}}",
+            number(element.w),
+            number(element.h),
+        );
+        if element.rotation.abs() > 0.01 {
+            picture = format!(
+                "\\rotatebox[origin=c]{{{}}}{{{picture}}}",
+                number(-element.rotation)
+            );
+        }
+        format!(
+            "\\begin{{textblock*}}{{{}mm}}({}mm,{}mm)\n{picture}\n\\end{{textblock*}}\n",
+            number(element.w),
+            number(element.x),
+            number(element.y),
+        )
+    }
+
+    /// Tabelle als `tabularx` in der Breite des Elements.
+    fn table(&mut self, element: &SlideElement, node_rotate: &str) -> String {
+        let columns = element.cells.iter().map(Vec::len).max().unwrap_or(0);
+        if columns == 0 {
+            return String::new();
+        }
+        self.exporter.usage.tabularx = true;
+        self.exporter.usage.booktabs = true;
+        let mut rows = String::new();
+        for (index, row) in element.cells.iter().enumerate() {
+            let head = element.header && index == 0;
+            let cells: Vec<String> = (0..columns)
+                .map(|column| {
+                    let text = escape_latex(row.get(column).map(String::as_str).unwrap_or(""));
+                    if head && !text.is_empty() {
+                        format!("\\bfseries {text}")
+                    } else {
+                        text
+                    }
+                })
+                .collect();
+            rows.push_str(&cells.join(" & "));
+            rows.push_str(" \\\\\n");
+            if head {
+                rows.push_str("\\midrule\n");
+            }
+        }
+        let color = self
+            .colors
+            .name(&element.color)
+            .map(|name| format!("\\color{{{name}}}"))
+            .unwrap_or_default();
+        let size = element.font_size;
+        format!(
+            "  \\node[anchor=north west, inner sep=0pt{node_rotate}] at ({},{}) {{\\fontsize{{{}}}{{{}}}\\selectfont{color}\\begin{{tabularx}}{{{}mm}}{{*{{{columns}}}{{X}}}}\n\\toprule\n{rows}\\bottomrule\n\\end{{tabularx}}}};\n",
+            number(element.x),
+            number(element.y),
+            number(size),
+            number(size * 1.2),
+            number(element.w.max(10.0)),
+        )
+    }
+
+    /// Ein `textblock*` über die ganze Folie mit einer TikZ-Zeichnung (mm, y nach unten).
+    fn canvas(&self, body: &str, width: f64, height: f64) -> String {
+        format!(
+            "\\begin{{textblock*}}{{{w}mm}}(0mm,0mm)\n\\begin{{tikzpicture}}[x=1mm, y=-1mm, inner sep=0pt, outer sep=0pt]\n  \\useasboundingbox (0,0) rectangle ({w},{h});\n{body}\\end{{tikzpicture}}\n\\end{{textblock*}}\n",
+            w = number(width),
+            h = number(height),
+        )
+    }
+
+    /// Feste Elemente und Fußzeile eines Layouts (leer: nichts zu zeichnen).
+    fn master(&mut self, layout: &SlideLayout, deck: &SlideDeck, slide_number: usize) -> String {
+        let (width, height) = slide_size(&deck.aspect);
+        let mut body = String::new();
+        let footer = &layout.footer;
+        let baseline = number(height - 5.0);
+        let mut line = |anchor: &str, x: f64, text: &str| {
+            body.push_str(&format!(
+                "  \\node[anchor={anchor}, inner sep=0pt, text=\\vtxmastercolor] at ({},{baseline}) {{\\fontsize{{9}}{{11}}\\selectfont {text}}};\n",
+                number(x)
+            ));
+        };
+        if footer.date {
+            let date = deck.date.trim();
+            let date = if date.is_empty() {
+                "\\today".to_string()
+            } else {
+                escape_latex(date)
+            };
+            line("west", 6.0, &date);
+        }
+        if !footer.text.trim().is_empty() {
+            line("center", width / 2.0, &escape_latex(footer.text.trim()));
+        }
+        if footer.number {
+            line("east", width - 6.0, "\\insertframenumber");
+        }
+        self.layers(&layout.fixed, slide_number, (width, height), &body)
+    }
+
     fn text(&mut self, element: &SlideElement, node_rotate: &str, cx: f64, cy: f64) -> String {
         let blocks = children_of(&element.content);
         let body = self.exporter.blocks(&blocks);
@@ -504,17 +767,10 @@ impl SlideExport<'_> {
     }
 }
 
-/// SVG → PDF (für LaTeX); `None`, wenn die Daten nicht lesbar sind.
+/// SVG → PDF (für LaTeX); `None`, wenn die Daten nicht lesbar sind. Bildverweise in der SVG
+/// werden nur als `data:`-URL gelesen (keine Dateien, keine Netzpfade, siehe `core::svg`).
 fn svg_to_pdf(svg: &[u8]) -> Option<Vec<u8>> {
-    let mut options = svg2pdf::usvg::Options::default();
-    options.fontdb_mut().load_system_fonts();
-    let tree = svg2pdf::usvg::Tree::from_data(svg, &options).ok()?;
-    svg2pdf::to_pdf(
-        &tree,
-        svg2pdf::ConversionOptions::default(),
-        svg2pdf::PageOptions::default(),
-    )
-    .ok()
+    super::svg::to_pdf(svg).ok()
 }
 
 fn children_of(content: &Value) -> Vec<Value> {
@@ -541,6 +797,13 @@ fn has_text(content: &Value) -> bool {
 
 /// Präsentation → vollständiges Beamer-Dokument (+ eingebettete Bilder als Dateien).
 pub fn deck_to_latex(deck: &SlideDeck) -> SlidesLatex {
+    if let Some(source) = &deck.beamer {
+        return SlidesLatex {
+            latex: super::beamer::deck_to_latex(deck, source),
+            assets: Vec::new(),
+            warnings: Vec::new(),
+        };
+    }
     let settings = DocumentSettings {
         language: deck.language.clone(),
         ..DocumentSettings::default()
@@ -553,13 +816,13 @@ pub fn deck_to_latex(deck: &SlideDeck) -> SlidesLatex {
     };
     let (width, height) = slide_size(&deck.aspect);
     let mut frames: Vec<String> = Vec::new();
+    // Layout-Kennung → Aufruf bzw. (bei Verbatim-Inhalt) der Code selbst
+    let mut masters: HashMap<String, String> = HashMap::new();
+    let mut macros: Vec<String> = Vec::new();
     let visible: Vec<&Slide> = deck.slides.iter().filter(|slide| !slide.hidden).collect();
     for (index, slide) in visible.iter().enumerate() {
         let number_label = index + 1;
-        let mut body = String::new();
-        for element in &slide.elements {
-            body.push_str(&export.element(element, number_label));
-        }
+        let body = export.layers(&slide.elements, number_label, (width, height), "");
         let mut frame = format!("% Folie {number_label}\n");
         let background = export.colors.name(&slide.background);
         if let Some(name) = &background {
@@ -568,13 +831,37 @@ pub fn deck_to_latex(deck: &SlideDeck) -> SlidesLatex {
             ));
         }
         frame.push_str("\\begin{frame}[plain]\n");
-        if !body.is_empty() {
+        let master = match deck.layouts.iter().find(|layout| layout.id == slide.layout) {
+            Some(layout) => masters
+                .entry(layout.id.clone())
+                .or_insert_with(|| {
+                    let code = export.master(layout, deck, number_label);
+                    // Verbatim lässt sich nicht in ein Makro legen
+                    if code.is_empty() || code.contains("verbatim") || code.contains("lstlisting") {
+                        return code;
+                    }
+                    let name = format!("\\vtxlayout{}", letters(macros.len()));
+                    macros.push(format!(
+                        "% Folienmaster: {}\n\\newcommand{{{name}}}{{%\n{code}}}",
+                        layout.name.replace(['\n', '\r'], " ")
+                    ));
+                    format!("{name}\n")
+                })
+                .clone(),
+            None => String::new(),
+        };
+        // Master zuerst: er liegt hinter dem Inhalt der Folie
+        if !master.is_empty() && is_dark(&slide.background) {
+            // auf dunklem Hintergrund Fußzeile und feste Texte hell setzen
             frame.push_str(&format!(
-                "\\begin{{textblock*}}{{{w}mm}}(0mm,0mm)\n\\begin{{tikzpicture}}[x=1mm, y=-1mm, inner sep=0pt, outer sep=0pt]\n  \\useasboundingbox (0,0) rectangle ({w},{h});\n{body}\\end{{tikzpicture}}\n\\end{{textblock*}}\n",
-                w = number(width),
-                h = number(height),
+                "\\begingroup\\def\\vtxmastercolor{{white}}\\color{{white}}\n{master}\\endgroup\n"
             ));
         } else {
+            frame.push_str(&master);
+        }
+        if !body.is_empty() {
+            frame.push_str(&body);
+        } else if master.is_empty() {
             frame.push_str("\\mbox{}\n");
         }
         let notes = slide.notes.trim();
@@ -666,6 +953,11 @@ pub fn deck_to_latex(deck: &SlideDeck) -> SlidesLatex {
             lines.push(format!("\\{command}{{{}}}", escape_latex(value.trim())));
         }
     }
+    if !masters.is_empty() {
+        // „.“ = aktuelle Textfarbe; dunkle Folien setzen Weiß
+        lines.push("\\def\\vtxmastercolor{.}".into());
+    }
+    lines.extend(macros);
     let mut latex = lines.join("\n");
     latex.push_str("\n\n\\begin{document}\n\n");
     if frames.is_empty() {
@@ -681,6 +973,33 @@ pub fn deck_to_latex(deck: &SlideDeck) -> SlidesLatex {
         assets: export.assets,
         warnings,
     }
+}
+
+/// Ist die Farbe so dunkel, dass dunkle Schrift darauf nicht lesbar wäre?
+fn is_dark(color: &str) -> bool {
+    hex(color).is_some_and(|value| {
+        let channel = |at: usize| {
+            value
+                .get(at..at + 2)
+                .and_then(|part| u8::from_str_radix(part, 16).ok())
+                .map_or(255.0, f64::from)
+        };
+        // wahrgenommene Helligkeit
+        0.299 * channel(0) + 0.587 * channel(2) + 0.114 * channel(4) < 110.0
+    })
+}
+
+/// 0 → „a“, 25 → „z“, 26 → „aa“ (Makronamen dürfen keine Ziffern enthalten).
+fn letters(mut index: usize) -> String {
+    let mut name = Vec::new();
+    loop {
+        name.push((b'a' + (index % 26) as u8) as char);
+        if index < 26 {
+            break;
+        }
+        index = index / 26 - 1;
+    }
+    name.iter().rev().collect()
 }
 
 /// Zusatzpakete für Inhalte der Textfelder (Beamer lädt xcolor, hyperref, graphicx
@@ -717,6 +1036,75 @@ fn slide_packages(usage: &Usage) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagrams_and_tables_keep_the_layer_order() {
+        let deck: SlideDeck = serde_json::from_value(serde_json::json!({
+            "format": "visutex-slides",
+            "slides": [{ "id": "s1", "elements": [
+                { "id": "a", "kind": "shape", "x": 10, "y": 10, "w": 60, "h": 20, "fill": "#ff0000" },
+                { "id": "b", "kind": "tikz", "x": 20, "y": 30, "w": 60, "h": 40,
+                  "code": "\\draw (0,0) -- (1,1);" },
+                { "id": "c", "kind": "table", "w": 60, "header": true,
+                  "cells": [["A & B", "x"], ["1"]] }
+            ] }]
+        }))
+        .expect("Deck");
+        let latex = deck_to_latex(&deck).latex;
+        let shape = latex.find("rectangle (70,30)").expect("Form");
+        let picture = latex
+            .find("\\resizebox{60mm}{40mm}{\\begin{tikzpicture}")
+            .expect("Bild");
+        let table = latex
+            .find("\\begin{tabularx}{60mm}{*{2}{X}}")
+            .expect("Tabelle");
+        assert!(shape < picture && picture < table, "{latex}");
+        assert!(latex.contains("\\begin{textblock*}{60mm}(20mm,30mm)"));
+        assert!(latex.contains("\\bfseries A \\& B & \\bfseries x \\\\"));
+        assert!(latex.contains("\\usepackage{booktabs}"), "{latex}");
+    }
+
+    #[test]
+    fn master_becomes_one_macro_per_layout() {
+        let deck: SlideDeck = serde_json::from_value(serde_json::json!({
+            "format": "visutex-slides", "version": 2, "aspect": "16:9",
+            "layouts": [
+                { "id": "titleContent", "name": "Titel und Inhalt",
+                  "fixed": [{ "id": "logo", "kind": "shape", "x": 140, "y": 4, "w": 12, "h": 12, "fill": "#ff0000" }],
+                  "footer": { "number": true, "date": true, "text": "A & B" } },
+                { "id": "blank" }
+            ],
+            "slides": [
+                { "id": "s1", "layout": "titleContent" },
+                { "id": "s2", "layout": "titleContent" },
+                { "id": "s3", "layout": "blank" },
+                { "id": "s4" }
+            ]
+        }))
+        .expect("Deck");
+        let latex = deck_to_latex(&deck).latex;
+        assert_eq!(
+            latex.matches("\\newcommand{\\vtxlayouta}").count(),
+            1,
+            "{latex}"
+        );
+        // zweimal aufgerufen, einmal definiert
+        assert_eq!(latex.matches("\\vtxlayouta").count(), 3);
+        assert!(!latex.contains("\\vtxlayoutb"));
+        assert!(latex.contains("\\insertframenumber"));
+        assert!(latex.contains("\\today"));
+        assert!(latex.contains("\\def\\vtxmastercolor{.}"));
+        assert!(
+            !latex.contains("\\begingroup"),
+            "helle Folien: keine Umfärbung"
+        );
+        assert!(is_dark("#0f172a") && !is_dark("#ffffff") && !is_dark(""));
+        assert!(latex.contains("A \\& B"));
+        // Farbe des festen Elements ist definiert
+        assert!(latex.contains("\\definecolor{vtxc1}{HTML}{FF0000}"));
+        assert_eq!(letters(0), "a");
+        assert_eq!(letters(27), "ab");
+    }
     use serde_json::json;
 
     fn text(text: &str) -> Value {
@@ -800,6 +1188,23 @@ mod tests {
         assert_eq!(latex.matches("\\begin{frame}").count(), 2);
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
         assert_eq!(latex.matches('{').count(), latex.matches('}').count());
+    }
+
+    #[test]
+    fn elements_can_appear_step_by_step() {
+        let mut deck = deck();
+        deck.slides[0].elements[0].reveal = 3;
+        let latex = deck_to_latex(&deck).latex;
+        assert!(latex.contains("\\only<3->{%"), "{latex}");
+        assert_eq!(latex.matches('{').count(), latex.matches('}').count());
+        // 0 und 1: von Anfang an, keine Überlagerung
+        deck.slides[0].elements[0].reveal = 1;
+        assert!(!deck_to_latex(&deck).latex.contains("\\only<"));
+        // Wert wird begrenzt und bleibt in der Datei erhalten
+        let mut value = serde_json::to_value(&deck).unwrap();
+        value["slides"][0]["elements"][0]["reveal"] = json!(999);
+        let parsed = parse_deck(&value.to_string()).unwrap();
+        assert_eq!(parsed.slides[0].elements[0].reveal, 20);
     }
 
     #[test]

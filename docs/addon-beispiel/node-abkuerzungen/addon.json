@@ -1,0 +1,20 @@
+{
+  "id": "abkuerzungen",
+  "name": "Abkürzungen",
+  "version": "1.0.0",
+  "author": "Beispiel",
+  "description": "Vereinheitlicht Abkürzungen wie „z.B.“ zu „z.\\,B.“ (schmales Leerzeichen) und meldet nach dem Kompilieren die Zahl der Warnungen.",
+  "apiVersion": "1.0",
+  "run": {
+    "windows": { "command": "node", "args": ["${addonDir}/main.mjs"] },
+    "linux": { "command": "node", "args": ["${addonDir}/main.mjs"] },
+    "start": "onActivate"
+  },
+  "requires": [
+    { "command": "node", "name": "Node.js 18 oder neuer", "hint": "https://nodejs.org" }
+  ],
+  "commands": [
+    { "id": "vereinheitlichen", "title": "Abkürzungen vereinheitlichen", "group": "Text", "icon": "z.B.", "places": ["ribbon", "palette"], "mode": "visual" }
+  ],
+  "events": ["compileFinished"]
+}

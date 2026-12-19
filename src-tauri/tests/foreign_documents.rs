@@ -257,6 +257,63 @@ fn fremddokumente_round_trip() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// K3: Kein Roh-LaTeX geht beim Export verloren – jeder Rohcode-Inhalt des Imports
+/// steht unverändert im exportierten Dokument.
+#[test]
+fn rohcode_bleibt_im_export_erhalten() {
+    let mut files = Vec::new();
+    collect(&manifest().join("../tests/fixtures/fremd"), &mut files);
+    files.retain(|path| {
+        std::fs::read(path)
+            .map(|bytes| String::from_utf8_lossy(&bytes).contains("\\documentclass"))
+            .unwrap_or(false)
+    });
+    assert!(!files.is_empty(), "keine synthetischen Fremddokumente");
+    let mut lost = Vec::new();
+    let mut total = 0;
+    for path in &files {
+        let source = String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned();
+        let settings = DocumentSettings::default();
+        let imported = import_latex(&source, &settings);
+        let latex = export(&imported.doc, imported.preamble.as_deref(), &settings);
+        let mut raws = Vec::new();
+        walk(&imported.doc, &mut raws);
+        for (kind, raw) in raws {
+            total += 1;
+            if !raw.trim().is_empty() && !latex.contains(raw.trim()) {
+                lost.push(format!("{}: {kind} fehlt im Export:\n{raw}", name(path)));
+            }
+        }
+    }
+    assert!(total > 0, "Fixtures enthalten keinen Rohcode");
+    assert!(lost.is_empty(), "{}", lost.join("\n\n"));
+}
+
+#[test]
+fn verschachtelte_unbekannte_umgebungen_bleiben_ein_block() {
+    let path = manifest().join("../tests/fixtures/fremd/unbekannte-bloecke.tex");
+    let source = std::fs::read_to_string(&path).expect("Fixture lesbar");
+    let settings = DocumentSettings::default();
+    let imported = import_latex(&source, &settings);
+    let mut raws = Vec::new();
+    walk(&imported.doc, &mut raws);
+    let outer = raws
+        .iter()
+        .find(|(_, raw)| raw.trim_start().starts_with("\\begin{seltsameumgebung}"))
+        .expect("äußere Umgebung als Rohblock");
+    assert!(outer.1.contains("\\begin{nochtiefer}") && outer.1.contains("\\end{seltsameumgebung}"));
+    let latex = export(&imported.doc, imported.preamble.as_deref(), &settings);
+    for needle in [
+        "\\fantasiebefehl[opt]{Argument eins}{Argument zwei}",
+        "\\zweiterfantasiebefehl{noch ein Argument}",
+        "\\dritterbefehl*",
+        "\\begin{andereumgebung}",
+        "\\inlinefantasie{Wert}",
+    ] {
+        assert!(latex.contains(needle), "fehlt im Export: {needle}");
+    }
+}
+
 #[test]
 #[ignore]
 fn fremddokumente_kompilieren() {
@@ -316,4 +373,151 @@ fn fremddokumente_kompilieren() {
     std::fs::create_dir_all(&out).unwrap();
     std::fs::write(out.join("kompilieren.md"), &report).unwrap();
     assert_eq!(failed, 0, "siehe target/visutex-fremd/kompilieren.md");
+}
+
+/// R4: Jeder `rawLatexInline`/`rawLatexBlock` jedes Fremddokuments lässt sich in
+/// Argument-Spannen zerlegen und wieder zeichengleich zusammensetzen
+/// (`rebuild(parse(x)) == x`; `replace_args` ohne Änderung = Identität).
+#[test]
+fn signaturen_zerlegen_verlustfrei() {
+    use visutex_lib::core::signatures::{all_signatures, parse_with, rebuild, replace_args};
+    let files = documents();
+    let (mut parsed, mut total) = (0, 0);
+    for path in &files {
+        let source = String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned();
+        let settings = DocumentSettings::default();
+        let imported = import_latex(&source, &settings);
+        let signatures = all_signatures(
+            imported.preamble.as_deref().unwrap_or(""),
+            &imported.doc,
+            Vec::new(),
+        );
+        let mut raws = Vec::new();
+        walk(&imported.doc, &mut raws);
+        // Kopfzeilen von Umgebungen (`\begin{name}args`) wie im Befehlsdialog
+        fn environment_heads(node: &Value, out: &mut Vec<(String, String)>) {
+            if node["type"] == "environmentBlock" {
+                let head = format!(
+                    "\\begin{{{}}}{}",
+                    node["attrs"]["name"].as_str().unwrap_or(""),
+                    node["attrs"]["args"].as_str().unwrap_or("")
+                );
+                out.push(("Umgebung".into(), head));
+            }
+            for child in node["content"].as_array().into_iter().flatten() {
+                environment_heads(child, out);
+            }
+        }
+        environment_heads(&imported.doc, &mut raws);
+        for (_, raw) in raws {
+            total += 1;
+            let Some((signature, invocation)) = parse_with(&raw, &signatures) else {
+                continue;
+            };
+            parsed += 1;
+            assert_eq!(
+                rebuild(&raw, &invocation).as_deref(),
+                Some(raw.as_str()),
+                "{}: Zerlegung nicht verlustfrei: {raw:?}",
+                name(path)
+            );
+            assert_eq!(
+                replace_args(&raw, &invocation, &signature, &[]).as_deref(),
+                Ok(raw.as_str()),
+                "{}: {raw:?}",
+                name(path)
+            );
+        }
+    }
+    eprintln!("{parsed} von {total} Roh-Stellen zerlegt");
+    assert!(total == 0 || parsed > 0, "keine einzige Stelle zerlegbar");
+}
+
+// ------------------------------------------------------------------ Add-on-API (AD-6, Plan D.1)
+
+/// Fremddokumente: einen Rohblock und einen Absatz durch ihr eigenes LaTeX ersetzen (Fragment-Import mit
+/// der Präambel des Dokuments) → Export byte-gleich, Präambel bleibt byte-gleich.
+#[test]
+fn addon_replace_block_with_own_latex_in_foreign_documents() {
+    use visutex_lib::core::addon_api::{blocks_view, inherit_leading_gap, latex_to_blocks};
+    let files = documents();
+    if files.is_empty() {
+        eprintln!("keine Fremddokumente – übersprungen");
+        return;
+    }
+    let mut failures = Vec::new();
+    let mut tested = 0;
+    for path in &files {
+        let source = String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned();
+        let settings = DocumentSettings::default();
+        let imported = import_latex(&source, &settings);
+        let preamble = imported.preamble.as_deref();
+        let options = ExportOptions {
+            settings: &settings,
+            custom_preamble: preamble,
+            addon_preamble: &[],
+        };
+        let before = export_document(&imported.doc, &options).latex;
+        // Originalquelltext hat Vorrang (docCode): der Export gilt hier als angezeigter Code
+        let list = blocks_view(&imported.doc, &options, Some(&before));
+        let picks: Vec<_> = ["latex", "paragraph"]
+            .iter()
+            .filter_map(|kind| list.blocks.iter().find(|b| b.exact && b.kind == *kind))
+            .collect();
+        for block in picks {
+            let parsed = match latex_to_blocks(&block.latex, &settings, preamble, Some(&before)) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    failures.push(format!(
+                        "{} Block {}: {}",
+                        name(path),
+                        block.index,
+                        error.message
+                    ));
+                    continue;
+                }
+            };
+            let mut changed = imported.doc.clone();
+            let mut new_blocks = parsed.blocks;
+            inherit_leading_gap(imported.doc["content"].get(block.index), &mut new_blocks);
+            if let Some(content) = changed["content"].as_array_mut() {
+                content.splice(block.index..=block.index, new_blocks);
+            }
+            let after = export_document(&changed, &options).latex;
+            tested += 1;
+            if after != before {
+                let at = before
+                    .lines()
+                    .zip(after.lines())
+                    .position(|(a, b)| a != b)
+                    .map_or(0, |l| l + 1);
+                let around = |text: &str| {
+                    (at.saturating_sub(2)..at + 1)
+                        .map(|n| text.lines().nth(n).unwrap_or("").to_string())
+                        .collect::<Vec<_>>()
+                };
+                failures.push(format!(
+                    "{} Block {} ({}): Export weicht ab (Zeile {at})\n  LaTeX: {:?}\n  vorher:  {:?}\n  nachher: {:?}",
+                    name(path),
+                    block.index,
+                    block.kind,
+                    block.latex,
+                    around(&before),
+                    around(&after)
+                ));
+            }
+            // Präambel byte-gleich
+            let split = |text: &str| {
+                text.split("\\begin{document}")
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            };
+            if split(&after) != split(&before) {
+                failures.push(format!("{}: Präambel verändert", name(path)));
+            }
+        }
+    }
+    assert!(tested > 0, "kein Block geprüft");
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }

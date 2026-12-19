@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 fn main() {
     link_vcpkg_statically_on_linux();
+    hide_static_symbols_on_linux();
     list_embedded_addons();
     embed_tex_bundle();
     tauri_build::build()
@@ -79,6 +80,16 @@ fn collect_files(root: &std::path::Path, dir: &std::path::Path, files: &mut Vec<
             let relative = relative.to_string_lossy().replace('\\', "/");
             files.push((relative, path.to_string_lossy().into_owned()));
         }
+    }
+}
+
+/// Linux: eingebundene C/C++-Bibliotheken (v. a. das HarfBuzz der TeX-Engine) nicht nach außen
+/// sichtbar machen. GTK und das FreeType des Systems verwenden selbst HarfBuzz; exportiert das
+/// Programm eigene `hb_*`-Funktionen, rufen sie teils diese, teils die der System-Bibliothek auf.
+/// Mit verschiedenen Versionen stürzt die App dann beim Öffnen des Fensters ab (SIGSEGV).
+fn hide_static_symbols_on_linux() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-link-arg-bins=-Wl,--exclude-libs,ALL");
     }
 }
 

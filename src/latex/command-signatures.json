@@ -1,0 +1,79 @@
+[
+  { "name": "enquote", "kind": "command", "label": "Anführungszeichen", "group": "Text",
+    "args": [
+      { "kind": "star", "label": "Sternvariante", "optional": true },
+      { "kind": "mandatory", "label": "Text", "field": "text" }
+    ] },
+  { "name": "textcolor", "kind": "command", "label": "Farbiger Text", "group": "Text",
+    "args": [
+      { "kind": "mandatory", "label": "Farbe", "field": "color" },
+      { "kind": "mandatory", "label": "Text", "field": "text" }
+    ] },
+  { "name": "colorbox", "kind": "command", "label": "Farbiger Hintergrund", "group": "Text",
+    "args": [
+      { "kind": "mandatory", "label": "Farbe", "field": "color" },
+      { "kind": "mandatory", "label": "Text", "field": "text" }
+    ] },
+  { "name": "hspace", "kind": "command", "label": "Horizontaler Abstand", "group": "Abstand",
+    "args": [
+      { "kind": "star", "label": "Sternvariante", "optional": true },
+      { "kind": "mandatory", "label": "Länge", "field": "length" }
+    ] },
+  { "name": "vspace", "kind": "command", "label": "Vertikaler Abstand", "group": "Abstand",
+    "args": [
+      { "kind": "star", "label": "Sternvariante", "optional": true },
+      { "kind": "mandatory", "label": "Länge", "field": "length" }
+    ] },
+  { "name": "href", "kind": "command", "label": "Verweis auf Webadresse", "group": "Verweise",
+    "args": [
+      { "kind": "mandatory", "label": "Adresse", "field": "latex" },
+      { "kind": "mandatory", "label": "Text", "field": "text" }
+    ] },
+  { "name": "url", "kind": "command", "label": "Webadresse", "group": "Verweise",
+    "args": [
+      { "kind": "mandatory", "label": "Adresse", "field": "latex" }
+    ] },
+  { "name": "hyperref", "kind": "command", "label": "Verweis auf Marke", "group": "Verweise",
+    "args": [
+      { "kind": "optional", "label": "Marke", "optional": true, "field": "label" },
+      { "kind": "mandatory", "label": "Text", "field": "text" }
+    ] },
+  { "name": "includegraphics", "kind": "command", "label": "Grafik", "group": "Grafiken",
+    "args": [
+      { "kind": "star", "label": "Sternvariante", "optional": true },
+      { "kind": "optional", "label": "Optionen", "optional": true, "field": "latex" },
+      { "kind": "mandatory", "label": "Datei", "field": "file" }
+    ] },
+  { "name": "todo", "kind": "command", "label": "Anmerkung am Rand", "group": "Anmerkungen",
+    "args": [
+      { "kind": "optional", "label": "Optionen", "optional": true, "field": "latex" },
+      { "kind": "mandatory", "label": "Text", "field": "text" }
+    ] },
+  { "name": "SI", "kind": "command", "label": "Zahl mit Einheit", "group": "Einheiten",
+    "args": [
+      { "kind": "optional", "label": "Optionen", "optional": true, "field": "latex" },
+      { "kind": "mandatory", "label": "Zahl", "field": "number" },
+      { "kind": "mandatory", "label": "Einheit", "field": "latex" }
+    ] },
+  { "name": "num", "kind": "command", "label": "Zahl", "group": "Einheiten",
+    "args": [
+      { "kind": "optional", "label": "Optionen", "optional": true, "field": "latex" },
+      { "kind": "mandatory", "label": "Zahl", "field": "number" }
+    ] },
+  { "name": "qty", "kind": "command", "label": "Größe mit Einheit", "group": "Einheiten",
+    "args": [
+      { "kind": "optional", "label": "Optionen", "optional": true, "field": "latex" },
+      { "kind": "mandatory", "label": "Zahl", "field": "number" },
+      { "kind": "mandatory", "label": "Einheit", "field": "latex" }
+    ] },
+  { "name": "ang", "kind": "command", "label": "Winkel", "group": "Einheiten",
+    "args": [
+      { "kind": "optional", "label": "Optionen", "optional": true, "field": "latex" },
+      { "kind": "mandatory", "label": "Winkel", "field": "number" }
+    ] },
+  { "name": "texorpdfstring", "kind": "command", "label": "Text für Lesezeichen", "group": "Verweise",
+    "args": [
+      { "kind": "mandatory", "label": "Gesetzter Text", "field": "latex" },
+      { "kind": "mandatory", "label": "Text im PDF-Lesezeichen", "field": "text" }
+    ] }
+]

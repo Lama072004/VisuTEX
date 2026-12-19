@@ -9,6 +9,7 @@ import { CircleAlert, Download, LocateFixed, Maximize2, Play, TriangleAlert, Zoo
 import { api } from "../api";
 import type { CompileFailure, CompileResult, PdfPoint, TexMessage } from "../api";
 import { useT } from "../i18n";
+import { canJump, explain, groupMessages } from "../latex/texErrors";
 import { useCtrlWheel } from "./useCtrlWheel";
 
 export type CompileStatus =
@@ -23,6 +24,8 @@ export type PdfReveal = PdfPoint & { token: number };
 type PageProps = {
   pdfId: number;
   page: number;
+  /** Fingerabdruck des Seiteninhalts (R3-8); fehlt er, zählt das PDF */
+  fingerprint?: string;
   width: number;
   height: number;
   scale: number;
@@ -33,25 +36,34 @@ type PageProps = {
   onDoubleClick: (page: number, x: number, y: number) => void;
 };
 
-function PageImage({ pdfId, page, width, height, scale, cssScale, marker, title, onDoubleClick }: PageProps) {
+function PageImage({ pdfId, page, fingerprint, width, height, scale, cssScale, marker, title, onDoubleClick }: PageProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [url, setUrl] = useState("");
+  /** Aktuell gezeigtes Bild (wird erst freigegeben, wenn das neue da ist – kein Flackern) */
+  const shown = useRef("");
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
     const observer = new IntersectionObserver((entries) => setVisible(entries.some((entry) => entry.isIntersecting)), { rootMargin: "600px" });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (shown.current) URL.revokeObjectURL(shown.current);
+      shown.current = "";
+    };
   }, []);
+  // R3-8: Seiten mit gleichem Fingerabdruck behalten ihr Bild (kein Neuzeichnen bei jedem Live-Lauf)
+  const content = fingerprint ?? `pdf-${pdfId}`;
   useEffect(() => {
     // Weit außerhalb des Sichtbereichs: Bild freigeben (sonst bleiben alle je gesehenen Seiten im Speicher)
     if (!visible) {
+      if (shown.current) URL.revokeObjectURL(shown.current);
+      shown.current = "";
       setUrl("");
       return;
     }
     let cancelled = false;
-    let objectUrl = "";
     const timer = window.setTimeout(() => {
       // Vektor (SVG) – skaliert über die CSS-Größe; bei Fehler Rückfall auf PNG
       void api
@@ -60,18 +72,19 @@ function PageImage({ pdfId, page, width, height, scale, cssScale, marker, title,
         .catch(() => api.renderPdfPage(pdfId, page, scale))
         .then((blob) => {
           if (cancelled) return;
-          objectUrl = URL.createObjectURL(blob);
-          setUrl(objectUrl);
+          const next = URL.createObjectURL(blob);
+          if (shown.current) URL.revokeObjectURL(shown.current);
+          shown.current = next;
+          setUrl(next);
         })
         .catch(() => undefined);
     }, 30);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- scale nur für den PNG-Rückfall
-  }, [visible, pdfId, page]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- pdfId/scale nur zum Laden; maßgeblich ist der Seiteninhalt
+  }, [visible, content, page]);
   return (
     <div
       className="pdf-page"
@@ -100,7 +113,10 @@ type Props = {
   status: CompileStatus;
   onCompile: () => void;
   onSavePdf: () => void;
+  /** „Zur Stelle“ einer Meldung */
   onMessageClick: (message: TexMessage) => void;
+  /** Fehlende TeX-Dateien nachladen (Karte „Datei nicht gefunden“) */
+  onOfferPackages?: (files: string[]) => void;
   /** Doppelklick auf eine Seite (Koordinaten in bp ab links oben) */
   onPageDoubleClick: (page: number, x: number, y: number) => void;
   /** Cursorstelle im PDF zeigen */
@@ -108,7 +124,7 @@ type Props = {
   reveal: PdfReveal | null;
 };
 
-export function PdfPreview({ status, onCompile, onSavePdf, onMessageClick, onPageDoubleClick, onShowInPdf, reveal }: Props) {
+export function PdfPreview({ status, onCompile, onSavePdf, onMessageClick, onOfferPackages, onPageDoubleClick, onShowInPdf, reveal }: Props) {
   const t = useT();
   const [zoom, setZoom] = useState(1);
   const [fitWidth, setFitWidth] = useState(true);
@@ -122,11 +138,19 @@ export function PdfPreview({ status, onCompile, onSavePdf, onMessageClick, onPag
     return () => observer.disconnect();
   }, []);
 
-  const result = status.state === "done" ? status.result : status.state === "failed" ? status.previous : null;
+  const current = status.state === "done" ? status.result : status.state === "failed" ? status.previous : null;
+  // Während des Setzens bleibt das letzte PDF stehen (Live-PDF: kein Leeren, Scrollposition bleibt)
+  const lastResult = useRef<CompileResult | null>(null);
+  if (current) lastResult.current = current;
+  else if (status.state === "idle") lastResult.current = null;
+  const result = current ?? (status.state === "compiling" ? lastResult.current : null);
   const messages = status.state === "done" ? status.result.messages : status.state === "failed" ? status.failure.messages : [];
   const errors = messages.filter((message) => message.severity === "error");
   const warnings = messages.filter((message) => message.severity === "warning");
   const [showMessages, setShowMessages] = useState(false);
+  // Kopfzeile bei Fehlschlag: Titel der ersten Fehlermeldung in Alltagssprache
+  const firstError = errors[0];
+  const headline = status.state === "failed" ? (firstError && firstError.kind ? explain(firstError, t).title : status.failure.message) : "";
   useEffect(() => {
     // Fehler anzeigen – auch wenn das PDF trotzdem entstanden ist (wie in TeXstudio/Overleaf)
     if (status.state === "failed" || (status.state === "done" && errors.length > 0)) setShowMessages(true);
@@ -191,17 +215,54 @@ export function PdfPreview({ status, onCompile, onSavePdf, onMessageClick, onPag
       </div>
       {showMessages && messages.length > 0 && (
         <div className="compile-messages">
-          {status.state === "failed" && <div className="compile-headline">{status.failure.message}</div>}
+          {status.state === "failed" && <div className="compile-headline">{headline}</div>}
           <ul>
-            {[...errors, ...warnings].slice(0, 200).map((message, index) => (
-              <li key={index} className={message.severity}>
-                <button type="button" onClick={() => onMessageClick(message)} disabled={message.line === null}>
-                  {message.severity === "error" ? <CircleAlert size={13} /> : <TriangleAlert size={13} />}
-                  {message.line !== null && <span className="line">{t("Zeile")} {message.line}</span>}
-                  <span>{message.message}</span>
-                </button>
-              </li>
-            ))}
+            {groupMessages([...errors, ...warnings]).slice(0, 200).map(({ message, count }, index) => {
+              const text = explain(message, t);
+              const jumpable = canJump(message);
+              const describedBy = `msg-${index}`;
+              return (
+                <li key={index} className={`${message.severity} message-card`}>
+                  <div className="message-head">
+                    {message.severity === "error" ? <CircleAlert size={13} /> : <TriangleAlert size={13} />}
+                    <strong>{text.title}</strong>
+                    {count > 1 && <span className="message-count">{count}×</span>}
+                  </div>
+                  <p id={describedBy} className="message-explanation">{text.explanation}</p>
+                  {text.tip && <p className="message-tip">{text.tip}</p>}
+                  {(message.line !== null || message.file) && (
+                    <p className="message-where">
+                      {message.line !== null && <span className="line">{t("Zeile")} {message.line}</span>}
+                      {message.file ? ` · ${t("in Datei")} ${message.file}` : ""}
+                    </p>
+                  )}
+                  <div className="message-actions">
+                    {jumpable && (
+                      <button type="button" className="small" aria-describedby={describedBy} onClick={() => onMessageClick(message)}>
+                        {t("Zur Stelle")}
+                      </button>
+                    )}
+                    {text.action === "packages" && onOfferPackages && message.args?.[0] && (
+                      <button type="button" className="small" aria-describedby={describedBy} onClick={() => onOfferPackages([message.args?.[0] ?? ""])}>
+                        {t("Paket nachladen …")}
+                      </button>
+                    )}
+                    {text.action === "recompile" && (
+                      <button type="button" className="small" aria-describedby={describedBy} onClick={onCompile}>
+                        {t("Erneut kompilieren")}
+                      </button>
+                    )}
+                  </div>
+                  {text.known && (
+                    <details className="message-original">
+                      <summary>{t("Originalmeldung")}</summary>
+                      <code>{message.message}</code>
+                      {message.context && <pre>{message.context}</pre>}
+                    </details>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
@@ -215,9 +276,10 @@ export function PdfPreview({ status, onCompile, onSavePdf, onMessageClick, onPag
         {result ? (
           result.pages.map((page, index) => (
             <PageImage
-              key={`${result.pdfId}-${index}`}
+              key={index}
               pdfId={result.pdfId}
               page={index}
+              fingerprint={result.pageFingerprints?.[index]}
               width={Math.round(page.width * cssScale)}
               height={Math.round(page.height * cssScale)}
               scale={renderScale}

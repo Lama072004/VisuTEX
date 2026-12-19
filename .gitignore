@@ -4,6 +4,8 @@ dist/
 *.tsbuildinfo
 # Rust/Tauri: Debug-/Release-Builds, Installer, Testausgaben (target/visutex-*), vcpkg-Baum
 src-tauri/target/
+# eigenständige Add-on-Pakete (addons/sdk-rust, addons/visutex-mcp)
+addons/**/target/
 src-tauri/gen/schemas/
 # Zwischendateien der Werkzeuge (z. B. Bundle-Neubau)
 *.zip.tmp
@@ -90,3 +92,9 @@ npm-debug.log*
 !/.vscode/extensions.json
 !/.vscode/tasks.json
 !/.vscode/launch.json
+
+# Testausgaben und Screenshots
+/artifacts/
+# Projekt-Gedaechtnis: Nachrichten und Protokoll bleiben lokal
+/docs/html/prompts.html
+/docs/html/journal.html

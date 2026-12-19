@@ -1,0 +1,621 @@
+{
+  "id": 2,
+  "jsonrpc": "2.0",
+  "result": {
+    "tools": [
+      {
+        "annotations": {
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true,
+          "title": "Fenster auflisten"
+        },
+        "description": "Listet die offenen VisuTeX-Dokumentfenster (Kennung, Titel, Pfad, Ansicht visuell/Code, ungespeichert?). Die Kennung kann als window an alle anderen Werkzeuge gehen. / Lists open VisuTeX document windows; pass the id as window to other tools.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "required": [],
+          "type": "object"
+        },
+        "name": "visutex_list_windows",
+        "title": "Fenster auflisten"
+      },
+      {
+        "annotations": {
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true,
+          "title": "Dokument lesen"
+        },
+        "description": "Liest das Dokument. Einstieg mit format=outline (Gliederung, Blockzahl, revision). Das Dokument besteht aus nummerierten Blöcken (Absatz, Überschrift, Formel, Tabelle …, Index ab 0); format=blocks liefert je Block Typ, Klartext und exaktes LaTeX, mit fromBlock/toBlock auch in Teilen. Die revision braucht jedes ändernde Werkzeug. Sehr große Antworten werden gekürzt – dann in Teilen lesen. / Reads the document. Start with format=outline. The document is a list of numbered blocks; format=blocks returns type, plain text and exact LaTeX per block (use fromBlock/toBlock for parts). Every editing tool needs the revision.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "format": {
+              "default": "outline",
+              "description": "outline = Gliederung, Blockzahl, Revision (klein, guter Einstieg); blocks = Blockliste mit LaTeX je Block; latex = ganzer Quelltext; text = Klartext. / outline (small, start here), blocks (list with LaTeX per block), latex (full source), text (plain text).",
+              "enum": [
+                "outline",
+                "blocks",
+                "latex",
+                "text"
+              ],
+              "type": "string"
+            },
+            "fromBlock": {
+              "description": "Erster Block (einschließlich), nur für blocks/latex/text. / First block (inclusive).",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "toBlock": {
+              "description": "Letzter Block (einschließlich). / Last block (inclusive).",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "visutex_get_document",
+        "title": "Dokument lesen"
+      },
+      {
+        "annotations": {
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true,
+          "title": "Auswahl lesen"
+        },
+        "description": "Liefert die Markierung bzw. Schreibmarke des Nutzers (Klartext, LaTeX, Position, revision). / Returns the user's selection or cursor (text, LaTeX, position, revision).",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "visutex_get_selection",
+        "title": "Auswahl lesen"
+      },
+      {
+        "annotations": {
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true,
+          "title": "Suchen"
+        },
+        "description": "Sucht wie die Suchleiste: visuell im Klartext der Blöcke (Treffer mit Block und Versatz), in der Code-Ansicht im Quelltext (Zeile/Spalte). / Searches like the search bar (visual view: block text; code view: source).",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "caseSensitive": {
+              "default": false,
+              "type": "boolean"
+            },
+            "limit": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "query": {
+              "description": "Suchtext oder regulärer Ausdruck. / Search text or regular expression.",
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "regex": {
+              "default": false,
+              "description": "query ist ein regulärer Ausdruck. / query is a regular expression.",
+              "type": "boolean"
+            },
+            "wholeWord": {
+              "default": false,
+              "type": "boolean"
+            },
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "visutex_find",
+        "title": "Suchen"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false,
+          "title": "Blöcke ersetzen"
+        },
+        "description": "Ersetzt die Blöcke fromBlock bis toBlock durch neues LaTeX (wird wie beim Öffnen in Blöcke umgesetzt; andere Blöcke bleiben unberührt). Nur in der visuellen Ansicht – in der Code-Ansicht visutex_edit_latex verwenden. Ein Undo-Schritt: der Nutzer kann mit Strg+Z zurücknehmen. Liefert die neue revision. / Replaces blocks fromBlock..toBlock with new LaTeX (visual view only; use visutex_edit_latex in code view). One undo step (Ctrl+Z). Returns the new revision.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "fromBlock": {
+              "description": "Erster zu ersetzender Block. / First block to replace.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "latex": {
+              "description": "Neues LaTeX für diese Blöcke (leer = löschen). / New LaTeX for these blocks (empty = delete).",
+              "maxLength": 4000000,
+              "type": "string"
+            },
+            "revision": {
+              "description": "Revision aus dem letzten Lesen (visutex_get_document). Hat sich das Dokument inzwischen geändert, wird nichts geändert (RevisionConflict) – dann neu lesen. / Revision from your last read; a stale revision is rejected (RevisionConflict), re-read and retry.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "toBlock": {
+              "description": "Letzter zu ersetzender Block (einschließlich). / Last block to replace (inclusive).",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [
+            "revision",
+            "fromBlock",
+            "toBlock",
+            "latex"
+          ],
+          "type": "object"
+        },
+        "name": "visutex_replace_blocks",
+        "title": "Blöcke ersetzen"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false,
+          "title": "Blöcke einfügen"
+        },
+        "description": "Fügt neue Blöcke aus LaTeX vor einem Block, am Ende (\"end\") oder an der Schreibmarke (\"cursor\") ein. Nur in der visuellen Ansicht. Ein Undo-Schritt (Strg+Z). / Inserts blocks from LaTeX before a block, at the end or at the cursor (visual view only). One undo step.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "before": {
+              "description": "Blockindex, vor dem eingefügt wird, oder \"end\" bzw. \"cursor\" (hinter dem Block der Schreibmarke). / Block index to insert before, \"end\" or \"cursor\".",
+              "oneOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "enum": [
+                    "end",
+                    "cursor"
+                  ],
+                  "type": "string"
+                }
+              ]
+            },
+            "latex": {
+              "description": "Einzufügendes LaTeX (ein oder mehrere Blöcke). / LaTeX to insert (one or more blocks).",
+              "maxLength": 4000000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "revision": {
+              "description": "Revision aus dem letzten Lesen (visutex_get_document). Hat sich das Dokument inzwischen geändert, wird nichts geändert (RevisionConflict) – dann neu lesen. / Revision from your last read; a stale revision is rejected (RevisionConflict), re-read and retry.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [
+            "revision",
+            "before",
+            "latex"
+          ],
+          "type": "object"
+        },
+        "name": "visutex_insert_blocks",
+        "title": "Blöcke einfügen"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false,
+          "title": "Blöcke löschen"
+        },
+        "description": "Löscht die Blöcke fromBlock bis toBlock (visuelle Ansicht). Ein Undo-Schritt (Strg+Z). / Deletes blocks fromBlock..toBlock (visual view). One undo step.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "fromBlock": {
+              "description": "Erster zu löschender Block. / First block to delete.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {
+              "description": "Revision aus dem letzten Lesen (visutex_get_document). Hat sich das Dokument inzwischen geändert, wird nichts geändert (RevisionConflict) – dann neu lesen. / Revision from your last read; a stale revision is rejected (RevisionConflict), re-read and retry.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "toBlock": {
+              "description": "Letzter zu löschender Block (einschließlich). / Last block to delete (inclusive).",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [
+            "revision",
+            "fromBlock",
+            "toBlock"
+          ],
+          "type": "object"
+        },
+        "name": "visutex_delete_blocks",
+        "title": "Blöcke löschen"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false,
+          "title": "LaTeX gezielt ändern"
+        },
+        "description": "Hauptwerkzeug für gezielte Änderungen in beiden Ansichten: ersetzt oldText (muss im aktuellen LaTeX genau einmal vorkommen, zeichengenau – sonst NotFound/Ambiguous, dann mehr Kontext angeben) durch newText. In der visuellen Ansicht muss die Stelle innerhalb eines Blocks liegen (nicht über Blockgrenzen, nicht in der Präambel). Ein Undo-Schritt (Strg+Z). / Main editing tool for both views: replaces oldText (must occur exactly once in the current LaTeX) with newText. In the visual view the snippet must lie within one block. One undo step (Ctrl+Z).",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "newText": {
+              "description": "Ersatz. / Replacement.",
+              "maxLength": 4000000,
+              "type": "string"
+            },
+            "oldText": {
+              "description": "Genau einmal vorkommender Ausschnitt des aktuellen LaTeX (zeichengenau). / Exact snippet of the current LaTeX that occurs exactly once.",
+              "maxLength": 4000000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "revision": {
+              "description": "Revision aus dem letzten Lesen (visutex_get_document). Hat sich das Dokument inzwischen geändert, wird nichts geändert (RevisionConflict) – dann neu lesen. / Revision from your last read; a stale revision is rejected (RevisionConflict), re-read and retry.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [
+            "revision",
+            "oldText",
+            "newText"
+          ],
+          "type": "object"
+        },
+        "name": "visutex_edit_latex",
+        "title": "LaTeX gezielt ändern"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false,
+          "title": "Text ersetzen"
+        },
+        "description": "Suchen und Ersetzen wie die Suchleiste (visuell nur im Fließtext, nicht in Formeln/Rohblöcken). Mit all=true alle Treffer; bei vielen Treffern bestätigt der Nutzer eine Vorschau (Ablehnen = UserDeclined). Ein Undo-Schritt. / Find and replace like the search bar; with all=true the user may confirm a preview. One undo step.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "all": {
+              "default": false,
+              "description": "Alle Treffer statt nur des ersten; bei vielen Treffern bestätigt der Nutzer eine Vorschau. / Replace all matches; with many matches the user confirms a preview.",
+              "type": "boolean"
+            },
+            "caseSensitive": {
+              "default": false,
+              "type": "boolean"
+            },
+            "query": {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "regex": {
+              "default": false,
+              "type": "boolean"
+            },
+            "replacement": {
+              "maxLength": 100000,
+              "type": "string"
+            },
+            "revision": {
+              "description": "Revision aus dem letzten Lesen (visutex_get_document). Hat sich das Dokument inzwischen geändert, wird nichts geändert (RevisionConflict) – dann neu lesen. / Revision from your last read; a stale revision is rejected (RevisionConflict), re-read and retry.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "wholeWord": {
+              "default": false,
+              "type": "boolean"
+            },
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [
+            "revision",
+            "query",
+            "replacement"
+          ],
+          "type": "object"
+        },
+        "name": "visutex_replace_text",
+        "title": "Text ersetzen"
+      },
+      {
+        "annotations": {
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true,
+          "title": "Stelle zeigen"
+        },
+        "description": "Setzt die Schreibmarke und zeigt dem Nutzer die Stelle (visuell: block + offset; Code-Ansicht: line + column). Ändert nichts. / Moves the cursor and scrolls there to show the user (visual: block + offset; code view: line + column). Changes nothing.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "block": {
+              "description": "Block (visuelle Ansicht). / Block index (visual view).",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "column": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "line": {
+              "description": "Zeile (Code-Ansicht, statt block). / Line (code view, instead of block).",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "offset": {
+              "default": 0,
+              "description": "Zeichen im Klartext des Blocks. / Character offset in the block's plain text.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "visutex_select",
+        "title": "Stelle zeigen"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false,
+          "title": "Kompilieren"
+        },
+        "description": "Kompiliert das Dokument wie der Knopf in VisuTeX (PDF-Vorschau aktualisiert sich) und liefert ok, Dauer und Meldungen mit Alltagstext. / Compiles like the VisuTeX button and returns ok, duration and messages.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "visutex_compile",
+        "title": "Kompilieren"
+      },
+      {
+        "annotations": {
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true,
+          "title": "Kompiliermeldungen"
+        },
+        "description": "Meldungen des letzten Kompilierlaufs (Schwere, Text, Alltagstext, Datei, Zeile). / Messages of the last compile run.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "visutex_get_compile_messages",
+        "title": "Kompiliermeldungen"
+      },
+      {
+        "annotations": {
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true,
+          "title": "Projektdateien auflisten"
+        },
+        "description": "Listet die Dateien im Projektordner des Dokuments (relativ, ohne versteckte). Ungespeicherte Dokumente haben keinen Projektordner. / Lists files in the document's project folder (relative paths).",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "glob": {
+              "description": "Muster wie **/*.tex (optional). / Pattern such as **/*.tex.",
+              "maxLength": 200,
+              "type": "string"
+            },
+            "limit": {
+              "default": 1000,
+              "maximum": 5000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "visutex_list_project_files",
+        "title": "Projektdateien auflisten"
+      },
+      {
+        "annotations": {
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true,
+          "title": "Projektdatei lesen"
+        },
+        "description": "Liest eine Textdatei im Projektordner (Pfad relativ, kein .., keine absoluten Pfade – sonst PathNotAllowed). Binärdateien werden nur beschrieben. Große Dateien mit offset/length in Teilen lesen. / Reads a text file inside the project folder (relative path only). Binary files are only described.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "length": {
+              "description": "Höchstens so viele Bytes. / At most this many bytes.",
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "offset": {
+              "description": "Byte-Versatz für Teillesen. / Byte offset for partial reads.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "description": "Pfad relativ zum Projektordner. / Path relative to the project folder.",
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            },
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "name": "visutex_read_project_file",
+        "title": "Projektdatei lesen"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false,
+          "title": "Projektdatei schreiben"
+        },
+        "description": "Schreibt eine Textdatei im Projektordner (z. B. Kapitel, .bib). Nicht für das geöffnete Hauptdokument – das mit den Dokument-Werkzeugen ändern. Standardmäßig ausgeschaltet (Einstellung des Add-ons). / Writes a text file inside the project folder (not the open main document). Disabled by default.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "description": "Neuer Inhalt (UTF-8-Text). / New content (UTF-8 text).",
+              "maxLength": 5000000,
+              "type": "string"
+            },
+            "path": {
+              "description": "Pfad relativ zum Projektordner (nicht das geöffnete Hauptdokument). / Path relative to the project folder (not the open main document).",
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            },
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ],
+          "type": "object"
+        },
+        "name": "visutex_write_project_file",
+        "title": "Projektdatei schreiben"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false,
+          "title": "Dokument speichern"
+        },
+        "description": "Speichert das Dokument wie Strg+S (bei einem neuen Dokument entscheidet der Nutzer im Dialog „Speichern unter“). / Saves the document like Ctrl+S.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "window": {
+              "description": "Fenster aus visutex_list_windows; weglassen = aktives Fenster. / Window id from visutex_list_windows; omit for the active window.",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "visutex_save_document",
+        "title": "Dokument speichern"
+      }
+    ]
+  }
+}

@@ -6,7 +6,8 @@
 //! Funde sind Codes mit Detail (Label, Schlüssel, Titel …); die Oberfläche übersetzt sie.
 
 use super::bibtex;
-use super::export::{attr_str, children, node_type, text_content};
+use super::cursor::block_for_line;
+use super::export::{attr_str, children, node_type, text_content, tracked_change, TrackedChange};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,6 +55,10 @@ pub struct ReviewInput<'a> {
     pub file_exists: &'a dyn Fn(&str) -> bool,
     /// `None`: seit dem Öffnen nicht kompiliert
     pub compile: Option<&'a CompileInfo>,
+    /// Pixelgröße eines Rasterbilds im Projekt (`None`: keines bzw. unbekannt)
+    pub image_size: &'a dyn Fn(&str) -> Option<(u32, u32)>,
+    /// Dokumentsprache für Stil-, Einheiten- und Formelprüfung (`None`: diese Prüfungen entfallen)
+    pub language: Option<&'a str>,
 }
 
 /// Zitierbefehle (natbib, biblatex), deren Schlüssel geprüft werden.
@@ -117,17 +122,6 @@ pub fn layout_issues(log: &str) -> Vec<LayoutIssue> {
         });
     }
     issues
-}
-
-/// Block zu einer Zeile: der letzte Block, der an oder vor ihr beginnt (wie `syncLines.ts`).
-fn block_for_line(block_lines: &[[u32; 2]], line: u32) -> Option<usize> {
-    let mut found = None;
-    for (index, range) in block_lines.iter().enumerate() {
-        if range[0] > 0 && range[0] <= line {
-            found = Some(index);
-        }
-    }
-    found.or_else(|| block_lines.iter().position(|range| range[0] > 0))
 }
 
 /// Alle Knoten unterhalb von `node` (einschließlich), jeweils mit dem obersten Block.
@@ -239,6 +233,57 @@ fn has_content(node: &Value) -> bool {
     !(node_type(node) == "paragraph"
         && text_content(node).trim().is_empty()
         && children(node).is_empty())
+}
+
+/// Zahl der Änderungen (`trackedChange`) in einem Knoten: benachbarte Knoten mit gleicher Änderung
+/// zählen einmal, eine Ersetzung (neu + alt) ebenfalls.
+pub fn tracked_change_count(node: &Value) -> usize {
+    let mut count = 0;
+    let mut previous: Option<TrackedChange> = None;
+    for child in children(node) {
+        let change = tracked_change(child);
+        if let Some(change) = &change {
+            let continues = previous.as_ref() == Some(change);
+            let completes_pair = previous.as_ref().is_some_and(|before| {
+                before.kind == "replacedNew"
+                    && change.kind == "replacedOld"
+                    && before.group == change.group
+            });
+            if !continues && !completes_pair {
+                count += 1;
+            }
+        }
+        previous = change;
+        count += tracked_change_count(child);
+    }
+    count
+}
+
+/// Unter dieser Auflösung wirken Fotos im Druck unscharf.
+const MIN_DPI: u32 = 200;
+/// Textbreite einer A4-Seite mit üblichen Rändern (für Angaben relativ zur Zeilenbreite).
+const TEXT_WIDTH_CM: f64 = 16.0;
+
+/// Auflösung beim Druck in der angegebenen Breite (`0.8\linewidth`, `8cm`, `80mm` …).
+fn print_dpi(width: &str, pixels: Option<(u32, u32)>) -> Option<u32> {
+    let (pixels, _) = pixels?;
+    let width = width.trim();
+    let number = |unit: &str| {
+        let value = width.strip_suffix(unit)?.trim();
+        if value.is_empty() {
+            Some(1.0)
+        } else {
+            value.parse::<f64>().ok()
+        }
+    };
+    let centimetres = number("\\linewidth")
+        .or_else(|| number("\\textwidth"))
+        .map(|factor| factor * TEXT_WIDTH_CM)
+        .or_else(|| number("cm"))
+        .or_else(|| number("mm").map(|mm| mm / 10.0))
+        .or_else(|| number("in").map(|inches| inches * 2.54))
+        .or_else(|| number("pt").map(|pt| pt * 2.54 / 72.27))?;
+    (centimetres > 0.0).then(|| (f64::from(pixels) / (centimetres / 2.54)).round() as u32)
 }
 
 pub fn review(input: &ReviewInput) -> Vec<Finding> {
@@ -394,6 +439,17 @@ pub fn review(input: &ReviewInput) -> Vec<Finding> {
                     }
                     if !path.trim().is_empty() && !(input.file_exists)(path.trim()) {
                         add("error", "image-missing", path, Some(block));
+                    } else if let Some(dpi) =
+                        print_dpi(&attr_str(node, "width"), (input.image_size)(path.trim()))
+                    {
+                        if dpi < MIN_DPI {
+                            add(
+                                "warning",
+                                "image-low-resolution",
+                                format!("{} ({dpi} dpi)", path.trim()),
+                                Some(block),
+                            );
+                        }
                     }
                 }
                 "subfigures" => {
@@ -471,6 +527,25 @@ pub fn review(input: &ReviewInput) -> Vec<Finding> {
                 _ => {}
             }
         });
+    }
+
+    // ---- Änderungen nachverfolgen: noch nicht angenommene/abgelehnte Änderungen
+    let mut open_changes = 0;
+    let mut first_change: Option<usize> = None;
+    for (block_index, block) in blocks.iter().enumerate() {
+        let count = tracked_change_count(block);
+        if count > 0 {
+            open_changes += count;
+            first_change.get_or_insert(block_index);
+        }
+    }
+    if open_changes > 0 {
+        add(
+            "warning",
+            "tracked-changes",
+            open_changes.to_string(),
+            first_change,
+        );
     }
 
     // ---- Gliederung: leere Abschnitte und übersprungene Ebenen
@@ -553,6 +628,18 @@ pub fn review(input: &ReviewInput) -> Vec<Finding> {
         _ => 2,
     };
     findings.sort_by_key(|finding| (rank(finding.severity), finding.block.unwrap_or(usize::MAX)));
+    if let Some(language) = input.language {
+        findings.extend(
+            super::pruefen::check(input.document, language)
+                .into_iter()
+                .map(|issue| Finding {
+                    severity: issue.severity,
+                    code: issue.code,
+                    detail: issue.detail,
+                    block: Some(issue.block),
+                }),
+        );
+    }
     findings
 }
 
@@ -620,7 +707,9 @@ mod tests {
             document: &doc,
             bibliography: Some(bib),
             file_exists: &exists,
+            image_size: &|_| None,
             compile: Some(&compile),
+            language: None,
         });
         let found = codes(&findings);
         let has = |code: &str, detail: &str, block: Option<usize>| {
@@ -679,7 +768,9 @@ mod tests {
             document: &doc,
             bibliography: Some(bib),
             file_exists: &|_| true,
+            image_size: &|_| None,
             compile: Some(&CompileInfo::default()),
+            language: None,
         });
         assert!(findings.is_empty(), "{findings:#?}");
         // ohne Kompilieren: nur der Hinweis darauf
@@ -687,7 +778,9 @@ mod tests {
             document: &doc,
             bibliography: Some(bib),
             file_exists: &|_| true,
+            image_size: &|_| None,
             compile: None,
+            language: None,
         });
         assert_eq!(
             codes(&findings),
@@ -698,11 +791,24 @@ mod tests {
             document: &doc,
             bibliography: None,
             file_exists: &|_| true,
+            image_size: &|_| None,
             compile: Some(&CompileInfo::default()),
+            language: None,
         });
         assert_eq!(
             codes(&findings),
             vec![("citation-no-bibliography", String::new(), Some(2))]
         );
+    }
+
+    #[test]
+    fn print_resolution_from_width() {
+        let dpi = |width| print_dpi(width, Some((630, 400)));
+        assert_eq!(dpi("8cm"), Some(200));
+        assert_eq!(dpi("80mm"), Some(200));
+        assert_eq!(dpi("0.5\\linewidth"), Some(200));
+        assert_eq!(dpi("\\textwidth"), Some(100));
+        assert_eq!(dpi(""), None);
+        assert_eq!(print_dpi("8cm", None), None);
     }
 }

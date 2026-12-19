@@ -1,0 +1,41 @@
+% Synthetisches Testdokument: eigene Befehle und Umgebungen mit Argumenten (R4).
+\documentclass{article}
+\usepackage[utf8]{inputenc}
+\usepackage{xcolor}
+\usepackage{xparse}
+\usepackage[most]{tcolorbox}
+\NewDocumentCommand{\bewertung}{s o m O{x}}{\textbf{#3}}
+\newcommand{\hinweis}[2][Achtung]{\textit{#1:} #2}
+\newenvironment{aufgabe}[2][Aufgabe]{\par\noindent\textbf{#1 #2}\par}{\par}
+\newtcolorbox{kasten}[1]{colback=blue!5,title=#1}
+\begin{document}
+
+\section{Eigene Befehle}
+
+Ein Satz mit \bewertung*[opt]{Wert}[y] mitten im Text und \hinweis[Tipp]{kurz} danach.
+
+\hinweis [Ungewöhnlich] {Leerraum}
+
+\paketbefehl[Option]{Argument}{noch eines}
+
+\subsection{Im \hinweis{Titel}}
+
+\begin{itemize}
+  \item Punkt mit \hinweis{Befehl in der Liste}
+\end{itemize}
+
+\begin{tabular}{ll}
+  A & \hinweis{in Tabelle} \\
+\end{tabular}
+
+Fußnote hier.\footnote{Mit \hinweis[F]{Befehl} in der Fußnote.}
+
+\begin{aufgabe}[Übung]{7}
+  Text der Aufgabe mit \bewertung{Punkte}.
+\end{aufgabe}
+
+\begin{kasten}{Merksatz}
+  Inhalt des Kastens.
+\end{kasten}
+
+\end{document}

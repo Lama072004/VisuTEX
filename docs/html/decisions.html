@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisuTeX – Entscheidungen</title>
+<style>body{font:15px/1.55 system-ui,sans-serif;margin:0;background:#fff;color:#1f2328}
+nav{display:flex;flex-wrap:wrap;gap:14px;padding:10px 20px;border-bottom:1px solid #d0d7de;position:sticky;top:0;background:inherit}
+nav a{color:#0969da;text-decoration:none}nav a[aria-current]{font-weight:600}
+main{max-width:960px;margin:0 auto;padding:20px}
+input#filter{width:100%;box-sizing:border-box;padding:8px;margin-bottom:16px;border:1px solid #d0d7de;border-radius:6px;background:inherit;color:inherit}
+article{border:1px solid #d0d7de;border-radius:8px;padding:4px 16px;margin:0 0 14px}
+article time{font-size:12px;opacity:.65}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:5px 9px;text-align:left;vertical-align:top}
+code{font-size:13px}dt{font-weight:600;margin-top:6px}dd{margin:0}
+@media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3}nav,input#filter,article,td,th{border-color:#30363d}nav a{color:#4493f8}}</style>
+</head>
+<body>
+<nav><a href="index.html">Start</a><a href="brain.html">Kerngedächtnis</a><a href="architecture.html">Aufbau</a><a href="decisions.html" aria-current="page">Entscheidungen</a><a href="problems.html">Probleme</a><a href="tests.html">Testläufe</a><a href="reviews.html">Reviews</a><a href="journal.html">Journal</a><a href="prompts.html">Prompts</a></nav>
+<main>
+<h1>Entscheidungen</h1>
+<p>Einträge werden nie gelöscht; überholte bekommen den Status „ersetzt“.</p>
+<input id="filter" type="search" placeholder="Einträge filtern …" aria-label="Einträge filtern">
+<article id="D-001" class="entry decisions" data-type="decisions" data-status="aktiv" data-time="2026-12-14T19:50:04+01:00" data-refs="">
+  <h3>D-001 · Hilfsskripte in Node statt PowerShell</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <dl><dt>Kontext</dt><dd>Die Skill sieht PowerShell-Skripte vor; auf dem Linux-Rechner ist pwsh nicht installiert.</dd><dt>Entscheidung</dt><dd><code>scripts/doc/add-entry.mjs</code> und <code>scripts/test/run-all.mjs</code> in Node (im Projekt ohnehin nötig, läuft unter Windows und Linux).</dd></dl>
+</article>
+<article id="D-002" class="entry decisions" data-type="decisions" data-status="aktiv" data-time="2026-12-14T19:50:04+01:00" data-refs="">
+  <h3>D-002 · Arbeitslisten bleiben in .claude/</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <dl><dt>Entscheidung</dt><dd>Roadmap, Status und Problemprotokoll bleiben die Arbeitslisten; das HTML-Gedächtnis hält Kernwissen, Entscheidungen, Tests und Reviews und verweist dorthin, statt sie zu kopieren.</dd></dl>
+</article>
+<article id="D-003" class="entry decisions" data-type="decisions" data-status="aktiv" data-time="2026-12-14T19:50:04+01:00" data-refs="">
+  <h3>D-003 · Prompts und Journal nicht versionieren</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <dl><dt>Kontext</dt><dd>Das Repository liegt auf GitHub; Nachrichten des Nutzers sind privat.</dd><dt>Entscheidung</dt><dd><code>docs/html/prompts.html</code> und <code>journal.html</code> stehen in <code>.gitignore</code> (Abgleich zwischen den Rechnern über Syncthing). Rückgängig machbar.</dd></dl>
+</article>
+<article id="D-004" class="entry decisions" data-type="decisions" data-status="aktiv" data-time="2026-12-14T19:50:04+01:00" data-refs="PR-0001">
+  <h3>D-004 · Alle Funktionen der Sammlung bauen</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <dl><dt>Frage</dt><dd>Nur Favoriten, alle oder keine neuen Funktionen?</dd><dt>Entscheidung</dt><dd>Nutzer: <strong>alle Funktionen</strong> der Roadmap-Sammlung F.</dd></dl>
+</article>
+<article id="D-005" class="entry decisions" data-type="decisions" data-status="aktiv" data-time="2026-12-14T19:50:04+01:00" data-refs="PR-0001">
+  <h3>D-005 · PDF/UA und PDF/A jetzt, mit mitgeliefertem Bundle</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <dl><dt>Kontext</dt><dd>Braucht einen LaTeX-Kern ab 2022; TeX Live 2026 ist auf dem Linux-Rechner installiert.</dd><dt>Entscheidung</dt><dd>Nutzer: umsetzen, weiterhin wird <strong>alles mit der App mitgeliefert</strong>. Plan: <code>.claude/plaene/R7_pdfua_pdfa_bundle.md</code>.</dd></dl>
+</article>
+<article id="D-006" class="entry decisions" data-type="decisions" data-status="aktiv" data-time="2026-12-14T19:50:04+01:00" data-refs="PR-0001">
+  <h3>D-006 · Wörterbücher nur vom System lesen</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <dl><dt>Frage</dt><dd>Dürfen Hunspell-Wörterbücher (deutsch: GPL) mit in die App?</dd><dt>Entscheidung</dt><dd>Nutzer: <strong>nur vom System lesen</strong>, nichts mitliefern. Ohne Systemwörterbücher (Windows) wählt man Dateien selbst.</dd><dt>Konsequenz</dt><dd>Bewusste Ausnahme von „alles wird mitgeliefert“.</dd></dl>
+</article>
+<article id="D-007" class="entry decisions" data-type="decisions" data-status="aktiv" data-time="2026-12-14T19:50:04+01:00" data-refs="PR-0001">
+  <h3>D-007 · Linux-Fensterprüfung per WebDriver</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <dl><dt>Entscheidung</dt><dd>Der Nutzer installiert den WebKit-Testtreiber (Paket <code>webkitgtk-6.0</code>); die echte App wird dann per WebDriver durchgeklickt. ANNAHME: der Treiber passt auch zu WebKitGTK 4.1 – vor dem Test prüfen.</dd></dl>
+</article>
+<article id="D-008" class="entry decisions" data-type="decisions" data-status="aktiv" data-time="2026-12-14T19:50:04+01:00" data-refs="PR-0001">
+  <h3>D-008 · Reihenfolge: fertig bauen, testen, committen, dann aufräumen</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <dl><dt>Vorgabe</dt><dd>1. alles fertig machen, 2. Test unter Linux, 3. eigene Sitzung testet unter Windows, 4. Nutzer committet, 5. Aufräumen: keine Datei über 1000 Zeilen, für Neulinge verständlich.</dd><dt>Konsequenz</dt><dd>Bis dahin kein großer Umbau; neue Funktionen kommen in eigene Module.</dd></dl>
+</article>
+<article id="D-009" class="entry decisions" data-type="decisions" data-status="aktiv" data-time="2026-12-14T20:15:20+01:00" data-refs="D-006">
+  <h3>D-009 · Bibliothek spellbook für die Rechtschreibprüfung</h3>
+  <time datetime="2026-12-14T20:15:20+01:00">2026-12-14 20:15:20+01:00</time>
+  <dl><dt>Entscheidung</dt><dd>Nutzer hat das Laden von <code>spellbook</code> 0.4.2 (crates.io, MPL-2.0) freigegeben; keine weiteren neuen Abhängigkeiten.</dd></dl>
+</article>
+<article id="D-010" class="entry decisions" data-type="decisions" data-status="aktiv" data-time="2026-12-18T16:14:12+01:00" data-refs="">
+  <h3>D-010 · Fremde Beamer-Decks: Rahmen als LaTeX statt freier Elemente</h3>
+  <time datetime="2026-12-18T16:14:12+01:00">2026-12-18 16:14:12+01:00</time>
+  <dl><dt>Kontext</dt><dd>Fremde Decks nutzen Themen, Spalten, Überlagerungen; eine Abbildung auf freie Elemente verlöre Inhalt.</dd><dt>Entscheidung</dt><dd>Jede Folie bleibt der wörtliche Rahmen-Code (Slide.frame), Präambel und Zwischentext bleiben wörtlich (SlideDeck.beamer, Slide.before). Ohne Änderung bytegleiche Ausgabe.</dd><dt>Konsequenz</dt><dd>Kein visuelles Platzieren in solchen Decks; Bearbeitung als LaTeX. Themen kommen aus dem Bundle (nur default) oder online.</dd></dl>
+</article>
+<!-- ENTRIES-END -->
+</main>
+<script>const f=document.getElementById('filter');if(f)f.addEventListener('input',()=>{const q=f.value.toLowerCase();for(const e of document.querySelectorAll('.entry'))e.hidden=!e.textContent.toLowerCase().includes(q);});</script>
+</body>
+</html>

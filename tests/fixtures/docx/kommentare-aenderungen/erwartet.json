@@ -1,0 +1,131 @@
+{
+  "doc": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "Die Spannung beträgt ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "author": "BT",
+                  "comment": "",
+                  "date": "2026-11-12T09:30:00Z",
+                  "group": "w1",
+                  "kind": "replacedNew",
+                  "options": ""
+                },
+                "type": "trackedChange"
+              }
+            ],
+            "text": "400",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "author": "BT",
+                  "comment": "",
+                  "date": "2026-11-12T09:30:00Z",
+                  "group": "w1",
+                  "kind": "replacedOld",
+                  "options": ""
+                },
+                "type": "trackedChange"
+              }
+            ],
+            "text": "230",
+            "type": "text"
+          },
+          {
+            "text": " V",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "author": "CD",
+                  "comment": "",
+                  "group": "",
+                  "kind": "added",
+                  "options": ""
+                },
+                "type": "trackedChange"
+              }
+            ],
+            "text": " (gemessen)",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "rawLatex": "% Kommentar (Bea Treuer, 12.11.2026): Bitte Quelle ergänzen.\n%   Zweite Zeile \\input{x} 100%"
+        },
+        "type": "rawLatexBlock"
+      },
+      {
+        "content": [
+          {
+            "text": "Hier wurde ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "author": "CD",
+                  "comment": "",
+                  "group": "",
+                  "kind": "deleted",
+                  "options": ""
+                },
+                "type": "trackedChange"
+              },
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "fett ",
+            "type": "text"
+          },
+          {
+            "text": "gelöscht.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "images": [],
+  "settingsPatch": {
+    "paragraphStyle": "skip",
+    "review": {
+      "authors": [
+        {
+          "color": "",
+          "id": "BT",
+          "name": "Bea Treuer"
+        },
+        {
+          "color": "",
+          "id": "CD",
+          "name": "Carl Dorn"
+        }
+      ]
+    }
+  },
+  "warnings": []
+}

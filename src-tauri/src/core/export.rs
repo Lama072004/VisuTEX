@@ -4,6 +4,7 @@
 //! (Präambel + Körper). Strukturen ohne eindeutige LaTeX-Form werden mit
 //! Kommentar-Markern umschlossen (siehe `markers`).
 
+use super::changes_setup;
 use super::escape::{escape_latex, escape_url, is_valid_key};
 use super::markers;
 use super::preamble::{self, bibliography_style, paragraph_spacing_declaration, Usage};
@@ -34,10 +35,13 @@ pub struct ExportResult {
     /// Zeilen (1-basiert, von–bis) je oberstem Dokumentblock im fertigen `latex`; `[0, 0]` für
     /// Blöcke ohne Code. Verbindet SyncTeX-Zeilen mit den Blöcken im Editor.
     pub block_lines: Vec<[u32; 2]>,
+    /// Gesetzt von `export_document` (Tauri), wenn die Blockzeilen im übergebenen `exact_code` geortet wurden.
+    #[serde(default)]
+    pub block_lines_located: bool,
 }
 
 /// Zeilenbereiche der Blöcke: jeden Blockcode der Reihe nach im Dokument suchen.
-fn block_line_ranges(
+pub(crate) fn block_line_ranges(
     latex: &str,
     body_start: usize,
     blocks: &[(usize, String)],
@@ -207,6 +211,24 @@ fn defined_acronym_keys(text: &str) -> Vec<String> {
     keys
 }
 
+/// Schlüssel der in `text` definierten Glossareinträge (`\newglossaryentry`).
+pub fn defined_glossary_keys(text: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    for command in [
+        "\\newglossaryentry{",
+        "\\longnewglossaryentry{",
+        "\\newacronym{",
+    ] {
+        for (start, _) in text.match_indices(command) {
+            let rest = &text[start + command.len()..];
+            if let Some(end) = rest.find('}') {
+                keys.push(rest[..end].trim().to_string());
+            }
+        }
+    }
+    keys
+}
+
 /// Originalcode eines importierten Blocks, sofern der Block unverändert ist.
 fn preserved_source<'n>(node: &'n Value, generated: &str) -> Option<&'n str> {
     let source = attr(node, "sourceLatex")
@@ -223,12 +245,201 @@ fn joins_tight(previous: &Value, next: &Value) -> bool {
         && !(node_type(previous) == "paragraph" && node_type(next) == "paragraph")
 }
 
+/// Setzt den Fingerabdruck eines Blocks mit Originalcode neu (oder entfernt den überflüssigen
+/// Originalcode, wenn die erzeugte Ausgabe ihm ohnehin entspricht).
+fn refresh_source_key(exporter: &mut Exporter, node: &mut Value) {
+    let Some(source) = attr(node, "sourceLatex")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return;
+    };
+    let generated = exporter.generate_block(node);
+    let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if generated.trim_end() == source.trim_end() {
+        attrs.remove("sourceLatex");
+        attrs.remove("sourceKey");
+    } else {
+        attrs.insert("sourceKey".into(), Value::String(source_key(&generated)));
+    }
+}
+
+/// Namen der `changes`-Befehle beim Export und ob eine ergänzte Ladezeile `commandnameprefix=always`
+/// braucht: Lädt die eigene Präambel `changes`, gelten deren Optionen. Lädt sie es (sichtbar) nicht,
+/// lädt VisuTeX das Paket mit `always` und schreibt `\chadded` usw. – auch wenn die Präambel kein
+/// eigenes `\added` erkennen lässt: Definitionen in `\input{makros}`, einem lokalen `.sty` oder der
+/// Klasse sind hier unsichtbar (Review M6 H-1). Eigene Makros gleichen Namens bleiben so unberührt.
+/// Erzeugte Präambel: ohne Präfix.
+pub(crate) fn changes_naming(custom_preamble: Option<&str>) -> (preamble::ChangesNames, bool) {
+    match custom_preamble.filter(|preamble| !preamble.trim().is_empty()) {
+        Some(custom) => match preamble::changes_names(custom) {
+            Some(names) => (names, false),
+            None => (preamble::ChangesNames::ALL_PREFIXED, true),
+        },
+        None => (preamble::ChangesNames::default(), false),
+    }
+}
+
+/// Kapitelstruktur wie beim Export: eigene Präambel (falls vorhanden) entscheidet, sonst die
+/// Einstellungen.
+pub fn effective_has_chapters(settings: &DocumentSettings, custom_preamble: Option<&str>) -> bool {
+    match custom_preamble.filter(|preamble| !preamble.trim().is_empty()) {
+        Some(preamble) => class_has_chapters(preamble),
+        None => settings.has_chapters(),
+    }
+}
+
+/// Enthält der Teilbaum `fragment` als Befehls-/Umgebungscode (`rawLatexInline.latex`,
+/// `environmentBlock.args`, Kopf eines `rawLatexBlock`)?
+fn subtree_has_fragment(node: &Value, fragment: &str) -> bool {
+    let own = match node_type(node) {
+        "rawLatexInline" => attr_str(node, "latex") == fragment,
+        "environmentBlock" => environment_head(node) == fragment,
+        "rawLatexBlock" => attr_str(node, "rawLatex").contains(fragment),
+        _ => false,
+    };
+    own || children(node)
+        .iter()
+        .any(|child| subtree_has_fragment(child, fragment))
+}
+
+/// Kopfzeile einer Umgebung wie im Befehlsdialog: `\begin{name}args`.
+fn environment_head(node: &Value) -> String {
+    format!(
+        "\\begin{{{}}}{}",
+        attr_str(node, "name"),
+        attr_str(node, "args")
+    )
+}
+
+/// Ersetzt im Teilbaum das Fragment `from` durch `to` (Gegenstück zu `subtree_has_fragment`);
+/// dient dazu, den Knoten vor der Änderung nachzubilden.
+fn replace_fragment(node: &mut Value, from: &str, to: &str) {
+    match node_type(node) {
+        "rawLatexInline" if attr_str(node, "latex") == from => {
+            if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
+                attrs.insert("latex".into(), Value::String(to.to_string()));
+            }
+        }
+        "environmentBlock" if environment_head(node) == from => {
+            let prefix = format!("\\begin{{{}}}", attr_str(node, "name"));
+            let args = to.strip_prefix(&prefix).unwrap_or(to).to_string();
+            if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
+                attrs.insert("args".into(), Value::String(args));
+            }
+        }
+        "rawLatexBlock" if attr_str(node, "rawLatex").contains(from) => {
+            let replaced = attr_str(node, "rawLatex").replacen(from, to, 1);
+            if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
+                attrs.insert("rawLatex".into(), Value::String(replaced));
+            }
+        }
+        _ => {}
+    }
+    if let Some(content) = node.get_mut("content").and_then(Value::as_array_mut) {
+        for child in content.iter_mut() {
+            replace_fragment(child, from, to);
+        }
+    }
+}
+
+/// Ersetzt in einem bearbeiteten Block ein Stück des Originalcodes („Original flicken“):
+/// Der oberste Block `doc.content[index]` muss `old` **genau einmal** in seinem `sourceLatex`
+/// haben, sonst wird nichts geflickt (z. B. zwei gleiche Aufrufe in einer Liste – sonst würden
+/// beide geändert, der Editor zeigt aber nur einen). Innerhalb des Blocks wird nur ein Knoten
+/// geflickt, dessen Teilbaum jetzt `new` enthält und `old` nicht mehr, und dessen `sourceLatex`
+/// `old` genau einmal hat; sein Fingerabdruck wird mit demselben Vorlauf wie beim Export (ganzes
+/// Dokument, Kapitelstruktur, biblatex) neu berechnet. So ändert sich im `.tex` genau dieser
+/// Ausschnitt. Liefert den Block und ob geflickt wurde; sonst den Block unverändert (normaler
+/// Neuaufbau).
+pub fn patch_block_source(
+    doc: &Value,
+    index: usize,
+    old: &str,
+    new: &str,
+    settings: &DocumentSettings,
+    custom_preamble: Option<&str>,
+) -> (Value, bool) {
+    let Some(block) = children(doc).get(index) else {
+        return (Value::Null, false);
+    };
+    // U+E000/U+E001 sind Platzhalter des Importers und dürfen nie im Original landen.
+    let forbidden = |text: &str| text.contains(['\u{E000}', '\u{E001}']);
+    if old.is_empty() || old == new || forbidden(old) || forbidden(new) {
+        return (block.clone(), false);
+    }
+    let top_once = attr(block, "sourceLatex")
+        .and_then(Value::as_str)
+        .is_some_and(|source| source.matches(old).count() == 1);
+    if !top_once {
+        return (block.clone(), false);
+    }
+    let custom = custom_preamble.filter(|preamble| !preamble.trim().is_empty());
+    let mut exporter = Exporter::new(settings, effective_has_chapters(settings, custom));
+    exporter.biblatex =
+        custom.is_some_and(|preamble| preamble::loaded_packages(preamble).contains("biblatex"));
+    if let Some(preamble) = custom {
+        exporter.predefined_acronyms = defined_acronym_keys(preamble);
+        exporter.predefined_glossary = defined_glossary_keys(preamble);
+    }
+    exporter.changes_names = changes_naming(custom).0;
+    for node in children(doc) {
+        exporter.scan(node);
+    }
+    fn visit(exporter: &mut Exporter, node: &mut Value, old: &str, new: &str) -> bool {
+        let mut patched = false;
+        if let Some(content) = node.get_mut("content").and_then(Value::as_array_mut) {
+            for child in content.iter_mut() {
+                patched |= visit(exporter, child, old, new);
+            }
+        }
+        let Some(source) = attr(node, "sourceLatex").and_then(Value::as_str) else {
+            return patched;
+        };
+        if source.matches(old).count() != 1
+            || !subtree_has_fragment(node, new)
+            || subtree_has_fragment(node, old)
+        {
+            return patched;
+        }
+        // Passte der Originalcode vor der Änderung noch zum Knoten? Sonst (zuvor getippter Text) würde
+        // das Flicken diese Änderung verschlucken: Knoten zurückbauen, Fingerabdruck prüfen.
+        let mut before = node.clone();
+        replace_fragment(&mut before, new, old);
+        let generated = exporter.generate_block(&before);
+        let current_key = attr(node, "sourceKey").and_then(Value::as_str);
+        if current_key != Some(source_key(&generated).as_str()) {
+            return patched;
+        }
+        let replaced = source.replacen(old, new, 1);
+        if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
+            attrs.insert("sourceLatex".into(), Value::String(replaced));
+        }
+        refresh_source_key(exporter, node);
+        true
+    }
+    let mut patched_block = block.clone();
+    if visit(&mut exporter, &mut patched_block, old, new) {
+        (patched_block, true)
+    } else {
+        (block.clone(), false)
+    }
+}
+
 /// Setzt nach dem Import für alle Blöcke mit Originalcode den Fingerabdruck der
 /// erzeugten Ausgabe – mit denselben Einstellungen und Vorlauf wie beim Export.
 /// Blöcke, deren erzeugte Ausgabe ohnehin dem Original entspricht, verlieren den
 /// (überflüssigen) Originalcode.
-pub fn assign_source_keys(doc: &mut Value, settings: &DocumentSettings, has_chapters: bool) {
+pub fn assign_source_keys(
+    doc: &mut Value,
+    settings: &DocumentSettings,
+    has_chapters: bool,
+    changes_names: preamble::ChangesNames,
+) {
     let mut exporter = Exporter::new(settings, has_chapters);
+    exporter.changes_names = changes_names;
     for node in children(doc) {
         exporter.scan(node);
     }
@@ -238,22 +449,7 @@ pub fn assign_source_keys(doc: &mut Value, settings: &DocumentSettings, has_chap
                 visit(exporter, child);
             }
         }
-        let Some(source) = attr(node, "sourceLatex")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-        else {
-            return;
-        };
-        let generated = exporter.generate_block(node);
-        let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) else {
-            return;
-        };
-        if generated.trim_end() == source.trim_end() {
-            attrs.remove("sourceLatex");
-            attrs.remove("sourceKey");
-        } else {
-            attrs.insert("sourceKey".into(), Value::String(source_key(&generated)));
-        }
+        refresh_source_key(exporter, node);
     }
     if let Some(content) = doc.get_mut("content").and_then(Value::as_array_mut) {
         for node in content.iter_mut() {
@@ -617,6 +813,84 @@ pub fn parse_data_url(src: &str) -> Option<(String, String)> {
     Some((mime, data.chars().filter(|c| !c.is_whitespace()).collect()))
 }
 
+/// Drehen und Zuschneiden eines Bildes als `\includegraphics`-Optionen (`,angle=90,trim=l b r t,clip`).
+/// `rotate` in Grad (ganzzahlig), `crop` = „links unten rechts oben“ in mm.
+fn image_edit_options(node: &Value) -> String {
+    let mut options = String::new();
+    let angle = attr_f64(node, "rotate").unwrap_or(0.0).round() as i64 % 360;
+    if angle != 0 {
+        options.push_str(&format!(",angle={angle}"));
+    }
+    let crop: Vec<f64> = attr_str(node, "crop")
+        .split_whitespace()
+        .filter_map(|part| part.parse::<f64>().ok())
+        .collect();
+    if crop.len() == 4
+        && crop.iter().all(|value| *value >= 0.0)
+        && crop.iter().any(|value| *value > 0.0)
+    {
+        let values: Vec<String> = crop
+            .iter()
+            .map(|value| format!("{}mm", format_number(*value)))
+            .collect();
+        options.push_str(&format!(",trim={},clip", values.join(" ")));
+    }
+    options
+}
+
+/// Zerlegt die Optionen eines von VisuTeX erzeugten `\includegraphics`: (Breite als Anteil der Zeilenbreite,
+/// Drehwinkel, Zuschnitt in mm). `None`, sobald etwas anderes vorkommt (dann bleibt der Text unverändert).
+pub fn parse_image_options(options: &str) -> Option<(f64, i64, String)> {
+    let mut width = None;
+    let (mut angle, mut crop, mut clip) = (0i64, String::new(), false);
+    let (mut height_limit, mut keep) = (false, false);
+    for token in options.split(',') {
+        let token = token.trim();
+        if let Some(value) = token.strip_prefix("width=") {
+            let value = value.trim();
+            let factor = ["\\linewidth", "\\textwidth", "\\columnwidth"]
+                .iter()
+                .find_map(|unit| {
+                    let rest = value.strip_suffix(unit)?.trim();
+                    if rest.is_empty() {
+                        Some(1.0)
+                    } else {
+                        rest.parse::<f64>().ok()
+                    }
+                })?;
+            width = Some(factor);
+        } else if token == "height=0.9\\textheight" {
+            height_limit = true;
+        } else if token == "keepaspectratio" {
+            keep = true;
+        } else if let Some(value) = token.strip_prefix("angle=") {
+            angle = value.trim().parse().ok()?;
+        } else if let Some(value) = token.strip_prefix("trim=") {
+            let parts: Vec<f64> = value
+                .split_whitespace()
+                .map(|part| part.strip_suffix("mm")?.parse::<f64>().ok())
+                .collect::<Option<_>>()?;
+            if parts.len() != 4 {
+                return None;
+            }
+            crop = parts
+                .iter()
+                .map(|v| format_number(*v))
+                .collect::<Vec<_>>()
+                .join(" ");
+        } else if token == "clip" {
+            clip = true;
+        } else {
+            return None;
+        }
+    }
+    // Höhenbegrenzung nur als Paar, Zuschnitt nur zusammen mit `clip`
+    if height_limit != keep || crop.is_empty() == clip {
+        return None;
+    }
+    Some((width?, angle, crop))
+}
+
 /// Pfad, unter dem ein eingebettetes Bild (data-URL) als Datei abgelegt wird.
 pub fn embedded_asset(src: &str) -> Option<EmbeddedAsset> {
     let (mime, base64) = parse_data_url(src)?;
@@ -706,6 +980,107 @@ struct PseudoMark {
     close: &'static str,
 }
 
+/// Änderungsmarke (`trackedChange`) eines Inline-Knotens – Paket `changes`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TrackedChange {
+    /// added | deleted | replacedNew | replacedOld
+    pub kind: String,
+    /// Kürzel (`id=…`), leer = anonym
+    pub author: String,
+    /// Kommentar (Klartext)
+    pub comment: String,
+    /// Paarkennung für `\replaced{neu}{alt}`
+    pub group: String,
+    /// Originaltext der `[…]`-Optionen (Import), sonst leer
+    pub options: String,
+}
+
+pub(crate) const TRACKED_KINDS: &[&str] = &["added", "deleted", "replacedNew", "replacedOld"];
+
+/// Liest die `trackedChange`-Marke eines Knotens (auch Zeilenumbrüche: `\\` steht dann in der
+/// Änderung, `ulem` kennt `\\` – Review N2).
+pub(crate) fn tracked_change(node: &Value) -> Option<TrackedChange> {
+    let mark = node
+        .get("marks")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|mark| mark.get("type").and_then(Value::as_str) == Some("trackedChange"))?;
+    let get = |key: &str| {
+        mark.pointer(&format!("/attrs/{key}"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let kind = get("kind");
+    TRACKED_KINDS
+        .contains(&kind.as_str())
+        .then(|| TrackedChange {
+            kind,
+            author: get("author"),
+            comment: get("comment"),
+            group: get("group"),
+            options: get("options"),
+        })
+}
+
+/// `before` besteht nur aus einem geöffneten Befehl wie `\added[id=AB]{` (Zeilenumbruch am
+/// Absatzanfang in einer Änderung braucht wie sonst `\mbox{}` davor).
+fn only_command_opener(before: &str) -> bool {
+    let Some(rest) = before.trim_start().strip_prefix('\\') else {
+        return false;
+    };
+    let name_end = rest
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(rest.len());
+    if name_end == 0 {
+        return false;
+    }
+    let rest = &rest[name_end..];
+    let rest = match rest.strip_prefix('[') {
+        Some(options) => match options.rfind(']') {
+            Some(close) => &options[close + 1..],
+            None => return false,
+        },
+        None => rest,
+    };
+    rest == "{"
+}
+
+/// Werte (Kürzel, Kommentar), die eine `changes`-Optionsliste ergibt – gleiche Regel wie im Import.
+pub(crate) fn tracked_options_values(options: &str) -> (String, String) {
+    let id = option_value(options, "id").unwrap_or_default();
+    let comment = option_value(options, "comment")
+        .map(|raw| super::import::latex_to_plain_text(&raw))
+        .unwrap_or_default();
+    (id.trim().to_string(), comment.trim().to_string())
+}
+
+/// Optionen `[…]` für `\added`/`\deleted`/`\replaced`: das Original, solange es dieselben Werte ergibt
+/// (zeichengenaue Wiedergabe), sonst neu aus Kürzel und Kommentar.
+fn tracked_options(change: &TrackedChange) -> String {
+    let author = change.author.trim();
+    let comment = change.comment.trim();
+    if !change.options.trim().is_empty()
+        && is_balanced(&change.options)
+        && !change.options.contains(']')
+        && tracked_options_values(&change.options) == (author.to_string(), comment.to_string())
+    {
+        return format!("[{}]", change.options);
+    }
+    let mut parts = Vec::new();
+    if super::settings::is_review_author_id(author) {
+        parts.push(format!("id={author}"));
+    }
+    if !comment.is_empty() {
+        parts.push(format!("comment={{{}}}", escape_latex(comment)));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", parts.join(", "))
+    }
+}
+
 pub struct Exporter<'a> {
     settings: &'a DocumentSettings,
     has_chapters: bool,
@@ -715,6 +1090,11 @@ pub struct Exporter<'a> {
     acronyms: Vec<(String, String, String)>,
     /// Abkürzungen, die bereits im übernommenen Originalcode/der Präambel definiert sind.
     pub predefined_acronyms: Vec<String>,
+    /// Glossar: (Schlüssel, Begriff, Beschreibung) der verwendeten Einträge
+    glossary: Vec<(String, String, String)>,
+    /// Schlüssel der Einträge, die zum Symbolverzeichnis gehören
+    glossary_symbols: Vec<String>,
+    pub predefined_glossary: Vec<String>,
     has_acronym_list: bool,
     has_bibliography_block: bool,
     columns: u8,
@@ -723,6 +1103,10 @@ pub struct Exporter<'a> {
     enumerate_depth: usize,
     /// Die (eigene) Präambel lädt biblatex → `\printbibliography` statt BibTeX-Befehlen.
     pub biblatex: bool,
+    /// Das Dokument hat eine eigene Präambel (fremdes Dokument).
+    pub own_preamble: bool,
+    /// Namen der `changes`-Befehle (`\added` oder `\chadded` …), siehe `changes_naming`.
+    pub changes_names: preamble::ChangesNames,
     /// Code je oberstem Block (Index im Dokument) – für die Zeilenzuordnung (SyncTeX)
     block_codes: Vec<(usize, String)>,
 }
@@ -737,6 +1121,9 @@ impl<'a> Exporter<'a> {
             assets: Vec::new(),
             acronyms: Vec::new(),
             predefined_acronyms: Vec::new(),
+            glossary: Vec::new(),
+            glossary_symbols: Vec::new(),
+            predefined_glossary: Vec::new(),
             has_acronym_list: false,
             has_bibliography_block: false,
             columns: 1,
@@ -744,6 +1131,8 @@ impl<'a> Exporter<'a> {
             layout_started: false,
             enumerate_depth: 0,
             biblatex: false,
+            own_preamble: false,
+            changes_names: preamble::ChangesNames::default(),
             block_codes: Vec::new(),
         }
     }
@@ -751,6 +1140,7 @@ impl<'a> Exporter<'a> {
     /// Pakete, die Roh-LaTeX bzw. unverändert übernommener Originalcode benötigt.
     fn note_raw_usage(&mut self, raw: &str) {
         let has = |needles: &[&str]| needles.iter().any(|needle| raw.contains(needle));
+        self.note_chemistry(raw);
         if has(&["\\begin{tikzpicture}"]) {
             self.usage.tikz = true;
         }
@@ -762,6 +1152,9 @@ impl<'a> Exporter<'a> {
         }
         if has(&["\\multirow"]) {
             self.usage.multirow = true;
+        }
+        if has(&["\\gls{", "\\Gls{", "\\glspl{", "\\newglossaryentry{"]) {
+            self.usage.glossary = true;
         }
         if has(&[
             "\\ac{",
@@ -832,6 +1225,30 @@ impl<'a> Exporter<'a> {
         if raw.contains("[H]") {
             self.usage.float_here = true;
         }
+        // `changes`-Befehle im Roh-LaTeX: nur bei erzeugter Präambel – in fremden Dokumenten können
+        // `\added`/`\deleted` eigene Makros sein (dort entscheidet die eigene Präambel).
+        if !self.own_preamble {
+            for command in ["\\added", "\\deleted", "\\replaced"] {
+                let mut rest = raw;
+                while let Some(index) = rest.find(command) {
+                    rest = &rest[index + command.len()..];
+                    if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                        continue;
+                    }
+                    self.usage.changes = true;
+                    let after = rest.trim_start();
+                    if after.starts_with('[') {
+                        if let Some((options, _)) = super::import::read_group(after, 0, b'[', b']')
+                        {
+                            let (id, _) = tracked_options_values(options);
+                            if super::settings::is_review_author_id(&id) {
+                                self.usage.changes_authors.insert(id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn warn(&mut self, message: impl Into<String>) {
@@ -843,10 +1260,22 @@ impl<'a> Exporter<'a> {
 
     // ------------------------------------------------------------- Vorlauf
 
+    /// `\ce{…}` braucht `mhchem`.
+    fn note_chemistry(&mut self, latex: &str) {
+        if latex.contains("\\ce{") {
+            self.usage.mhchem = true;
+        }
+    }
+
     fn scan(&mut self, node: &Value) {
+        if matches!(node_type(node), "inlineMath" | "mathBlock") {
+            self.note_chemistry(&attr_str(node, "latex"));
+        }
         if let Some(source) = attr(node, "sourceLatex").and_then(Value::as_str) {
             self.predefined_acronyms
                 .extend(defined_acronym_keys(source));
+            self.predefined_glossary
+                .extend(defined_glossary_keys(source));
         }
         match node_type(node) {
             "acronym" => {
@@ -876,6 +1305,37 @@ impl<'a> Exporter<'a> {
                     }
                 }
             }
+            "glossaryTerm" => {
+                let key = attr_str(node, "key");
+                if is_valid_key(&key) {
+                    self.usage.glossary = true;
+                    if attr_bool(node, "symbol") == Some(true) {
+                        self.usage.glossary_symbols = true;
+                        if !self.glossary_symbols.contains(&key) {
+                            self.glossary_symbols.push(key.clone());
+                        }
+                    }
+                    let name = Some(attr_str(node, "name"))
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| key.clone());
+                    let description = attr_str(node, "description");
+                    match self
+                        .glossary
+                        .iter()
+                        .find(|(existing, _, _)| *existing == key)
+                    {
+                        None => self.glossary.push((key, name, description)),
+                        Some((_, existing_name, existing_description))
+                            if *existing_name != name || *existing_description != description =>
+                        {
+                            self.warn(format!(
+                                "Glossareintrag „{key}“ ist mehrfach unterschiedlich definiert – die erste Definition wird verwendet."
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            }
             "citation" => {
                 if attr_str(node, "keys")
                     .split(',')
@@ -891,6 +1351,11 @@ impl<'a> Exporter<'a> {
                 "acronyms" => {
                     self.has_acronym_list = true;
                     self.usage.acronyms = true;
+                }
+                "glossary" => self.usage.glossary = true,
+                "symbols" => {
+                    self.usage.glossary = true;
+                    self.usage.glossary_symbols = true;
                 }
                 "bibliography" => {
                     self.has_bibliography_block = true;
@@ -918,6 +1383,7 @@ impl<'a> Exporter<'a> {
                 };
                 self.note_raw_usage(&raw);
                 self.predefined_acronyms.extend(defined_acronym_keys(&raw));
+                self.predefined_glossary.extend(defined_glossary_keys(&raw));
             }
             "pageBreak" if attr_str(node, "breakType") == "section" => {
                 if attr_f64(node, "columns").unwrap_or(1.0) > 1.0 {
@@ -930,6 +1396,15 @@ impl<'a> Exporter<'a> {
                 }
             }
             _ => {}
+        }
+        // Auch Absätze mit unverändertem Originalcode brauchen das Paket und die Autoren.
+        if let Some(change) = tracked_change(node) {
+            self.usage.changes = true;
+            if super::settings::is_review_author_id(change.author.trim()) {
+                self.usage
+                    .changes_authors
+                    .insert(change.author.trim().to_string());
+            }
         }
         if let Some(marks) = node.get("marks").and_then(Value::as_array) {
             for mark in marks {
@@ -1130,11 +1605,92 @@ impl<'a> Exporter<'a> {
         marks.into_iter().map(|(_, mark)| mark).collect()
     }
 
+    /// Äußerste Pseudo-Marke je Knoten für Änderungen (`changes`). Benachbarte Knoten mit gleicher
+    /// Änderung bilden einen Lauf; `replacedNew` + unmittelbar folgendes `replacedOld` derselben
+    /// Gruppe ergeben `\replaced[…]{neu}{alt}`. Ein Teil ohne Partner wird zu `\added`/`\deleted`.
+    fn tracked_marks(&mut self, nodes: &[Value]) -> Vec<Option<PseudoMark>> {
+        let changes: Vec<Option<TrackedChange>> = nodes.iter().map(tracked_change).collect();
+        // Läufe: (Start, Ende exkl., Änderung)
+        let mut runs: Vec<(usize, usize, TrackedChange)> = Vec::new();
+        for (index, change) in changes.iter().enumerate() {
+            let Some(change) = change else { continue };
+            match runs.last_mut() {
+                Some((_, end, last)) if *end == index && last == change => *end = index + 1,
+                _ => runs.push((index, index + 1, change.clone())),
+            }
+        }
+        let mut result: Vec<Option<PseudoMark>> = (0..nodes.len()).map(|_| None).collect();
+        let mut orphan = false;
+        for (run_index, (start, end, change)) in runs.iter().enumerate() {
+            let paired_with_next = |runs: &[(usize, usize, TrackedChange)], i: usize| {
+                let (_, end, new) = &runs[i];
+                runs.get(i + 1).is_some_and(|(next_start, _, old)| {
+                    *next_start == *end
+                        && new.kind == "replacedNew"
+                        && old.kind == "replacedOld"
+                        && old.group == new.group
+                })
+            };
+            let kind = match change.kind.as_str() {
+                "replacedNew" if paired_with_next(&runs, run_index) => "replacedNew",
+                "replacedNew" => {
+                    orphan = true;
+                    "added"
+                }
+                "replacedOld" if run_index > 0 && paired_with_next(&runs, run_index - 1) => {
+                    "replacedOld"
+                }
+                "replacedOld" => {
+                    orphan = true;
+                    "deleted"
+                }
+                other => other,
+            };
+            let options = tracked_options(change);
+            let command = |base: &str| self.changes_names.command(base);
+            let open = match kind {
+                "added" => format!("\\{}{options}{{", command("added")),
+                "deleted" => format!("\\{}{options}{{", command("deleted")),
+                "replacedNew" => format!("\\{}{options}{{", command("replaced")),
+                _ => "{".to_string(),
+            };
+            if kind == "deleted" || kind == "replacedOld" {
+                if nodes[*start..*end]
+                    .iter()
+                    .any(|node| node_type(node) == "footnote")
+                {
+                    self.warn("Eine Fußnote steht in gelöschtem Text (Änderungen nachverfolgen) – das Paket changes kann sie dort nicht durchstreichen; bitte Änderung annehmen oder ablehnen.");
+                }
+            }
+            self.usage.changes = true;
+            if super::settings::is_review_author_id(change.author.trim()) {
+                self.usage
+                    .changes_authors
+                    .insert(change.author.trim().to_string());
+            }
+            for slot in result.iter_mut().take(*end).skip(*start) {
+                *slot = Some(PseudoMark {
+                    key: format!("tracked:{run_index}"),
+                    open: open.clone(),
+                    close: "}",
+                });
+            }
+        }
+        if orphan {
+            self.warn("Eine Ersetzung (Änderungen nachverfolgen) hat keinen Partner mehr – sie wird als Einfügung bzw. Löschung exportiert.");
+        }
+        result
+    }
+
     fn inline_internal(&mut self, nodes: &[Value], context: InlineContext) -> String {
         let mut output = String::new();
         let mut stack: Vec<PseudoMark> = Vec::new();
+        let mut tracked = self.tracked_marks(nodes);
         for (index, node) in nodes.iter().enumerate() {
-            let marks = self.pseudo_marks(node);
+            let mut marks = self.pseudo_marks(node);
+            if let Some(change) = tracked[index].take() {
+                marks.insert(0, change);
+            }
             let mut common = 0;
             while common < stack.len()
                 && common < marks.len()
@@ -1151,6 +1707,20 @@ impl<'a> Exporter<'a> {
             }
             let next = nodes.get(index + 1);
             let rendered = self.inline_node(node, context, &output, next);
+            // ulem (Durchstreichen in `changes`) zerlegt Befehle wie `\cite` – als Gruppe bleiben sie ganz.
+            // Der Import liest `{\cite{…}}` wieder als Zitat.
+            if !rendered.is_empty()
+                && matches!(
+                    node_type(node),
+                    "citation" | "crossReference" | "acronym" | "glossaryTerm" | "footnote"
+                )
+                && tracked_change(node).is_some()
+            {
+                output.push('{');
+                output.push_str(&rendered);
+                output.push('}');
+                continue;
+            }
             output.push_str(&rendered);
         }
         while let Some(mark) = stack.pop() {
@@ -1172,8 +1742,16 @@ impl<'a> Exporter<'a> {
             ""
         };
         match node_type(node) {
-            "text" => {
-                let text = escape_latex(node.get("text").and_then(Value::as_str).unwrap_or(""));
+            "text" | "dataValue" => {
+                let raw = match node_type(node) {
+                    "dataValue" => attr_str(node, "text"),
+                    _ => node
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                };
+                let text = escape_latex(&raw);
                 // Nach einem Befehlswort (z. B. Roh-LaTeX `\noindent`) würde TeX ein
                 // Leerzeichen verschlucken bzw. Buchstaben zum Befehlsnamen ziehen.
                 if ends_with_control_word(before) {
@@ -1199,7 +1777,7 @@ impl<'a> Exporter<'a> {
                     } else {
                         ""
                     };
-                    if before.trim().is_empty() {
+                    if before.trim().is_empty() || only_command_opener(before) {
                         format!("\\mbox{{}}\\\\{guard}\n")
                     } else {
                         format!("\\\\{guard}\n")
@@ -1261,6 +1839,21 @@ impl<'a> Exporter<'a> {
                     command
                 } else {
                     "ac".into()
+                };
+                format!("\\{command}{{{key}}}")
+            }
+            "glossaryTerm" => {
+                let key = attr_str(node, "key");
+                if !is_valid_key(&key) {
+                    return escape_latex(&attr_str(node, "name"));
+                }
+                let command = attr_str(node, "command");
+                let command = if ["gls", "Gls", "glspl", "Glspl", "glsdesc", "glssymbol"]
+                    .contains(&command.as_str())
+                {
+                    command
+                } else {
+                    "gls".into()
                 };
                 format!("\\{command}{{{key}}}")
             }
@@ -1641,10 +2234,12 @@ impl<'a> Exporter<'a> {
         } else {
             // Höhe begrenzen: sehr hohe Bilder werden (seitenverhältnistreu) verkleinert
             // statt über den Seitenrand hinauszulaufen.
-            format!(
+            let mut options = format!(
                 "width={}\\linewidth{IMAGE_HEIGHT_LIMIT}",
                 format_number(percent / 100.0)
-            )
+            );
+            options.push_str(&image_edit_options(node));
+            options
         };
         self.usage.graphics = true;
         Some(format!("\\includegraphics[{options}]{{{path}}}"))
@@ -1951,7 +2546,7 @@ impl<'a> Exporter<'a> {
                                 .trim()
                                 .to_string()
                         } else {
-                            self.block(child)
+                            self.block_unlinked(child)
                         };
                         if !part.is_empty() {
                             parts.push(part);
@@ -2353,7 +2948,9 @@ impl<'a> Exporter<'a> {
         let kind = attr_str(node, "kind");
         let mut data = json!({ "kind": kind });
         let mut prefix = String::new();
-        if attr_bool(node, "inToc") == Some(true) && kind != "acronyms" {
+        if attr_bool(node, "inToc") == Some(true)
+            && !["acronyms", "glossary", "symbols"].contains(&kind.as_str())
+        {
             data["inToc"] = json!(true);
             for key in ["tocTitle", "tocLevel"] {
                 let value = attr_str(node, key);
@@ -2374,6 +2971,9 @@ impl<'a> Exporter<'a> {
                 let content = format!("{}\n{}", self.acronym_heading(), self.acronym_list());
                 markers::wrap("directory", &data, &content)
             }
+            // Titel und Eintrag im Inhaltsverzeichnis liefert das Paket (Option `toc`)
+            "glossary" => markers::wrap("directory", &data, "\\printnoidxglossary"),
+            "symbols" => markers::wrap("directory", &data, "\\printnoidxglossary[type=symbols]"),
             "bibliography" if attr_str(node, "command") == "printbibliography" || self.biblatex => {
                 // biblatex: \printbibliography[Optionen]
                 let options = attr_str(node, "options");
@@ -2639,6 +3239,15 @@ impl<'a> Exporter<'a> {
     /// (`sourceKey`): Solange der Block unverändert ist, wird der Originalcode
     /// exakt zurückgeschrieben (Formatierung, Zeilenumbrüche, Tabellenstil …).
     pub fn block(&mut self, node: &Value) -> String {
+        let latex = self.block_unlinked(node);
+        // Verknüpfte Daten stehen als Marker um den Block; der Originalcode darin bleibt erhalten.
+        crate::core::daten::marker::wrap(node, latex)
+    }
+
+    /// Wie [`Self::block`], aber ohne Verknüpfungs-Marker: für Stellen, an denen hinter dem Block
+    /// in derselben Zeile weitergeschrieben wird (Tabellenzellen) – ein Marker ist ein Kommentar
+    /// und verschluckte den Rest der Zeile.
+    fn block_unlinked(&mut self, node: &Value) -> String {
         let generated = self.generate_block(node);
         match preserved_source(node, &generated) {
             Some(source) => {
@@ -2718,6 +3327,37 @@ impl<'a> Exporter<'a> {
                 &json!({}),
                 &definitions.join("\n"),
             ));
+        }
+        let undefined_glossary: Vec<&(String, String, String)> = self
+            .glossary
+            .iter()
+            .filter(|(key, _, _)| !self.predefined_glossary.contains(key))
+            .collect();
+        if !undefined_glossary.is_empty() {
+            let definitions: Vec<String> = undefined_glossary
+                .iter()
+                .map(|(key, name, description)| {
+                    if self.glossary_symbols.contains(key) {
+                        // Symbole sind mathematischer LaTeX-Code (`\alpha`), keine Wörter
+                        let math = if is_balanced(name) && !name.contains("\\input") {
+                            name.trim().to_string()
+                        } else {
+                            escape_latex(name)
+                        };
+                        return format!(
+                            "\\newglossaryentry{{{key}}}{{type=symbols,name={{${math}$}},description={{{}}}}}",
+                            escape_latex(description)
+                        );
+                    }
+                    format!(
+                        "\\newglossaryentry{{{key}}}{{name={{{}}},description={{{}}}}}",
+                        escape_latex(name),
+                        escape_latex(description)
+                    )
+                })
+                .collect();
+            // `\makenoidxglossaries` erlaubt Definitionen nur in der Präambel
+            self.usage.glossary_definitions = definitions;
         }
         let leading = [
             "titlePage",
@@ -2836,42 +3476,118 @@ fn package_lines(packages: &[String], generated: &str) -> Vec<String> {
 }
 
 pub fn export_document(doc: &Value, options: &ExportOptions) -> ExportResult {
+    export_with_block_codes(doc, options).0
+}
+
+/// Wie `export_document`, zusätzlich die Blockcodes (Index des obersten Blocks, LaTeX) – für die
+/// Zuordnung von Blöcken im tatsächlich angezeigten Code (`core::cursor`).
+pub(crate) fn export_with_block_codes(
+    doc: &Value,
+    options: &ExportOptions,
+) -> (ExportResult, Vec<(usize, String)>) {
+    export_with_block_codes_mode(doc, options, false)
+}
+
+/// Wie `export_with_block_codes`; `partial` = Teildatei ohne Präambel (`core::partial_file`): Ohne
+/// eigene Präambel schreibt der Export Änderungen als `\chadded` usw. (Bedeutung von `\added` im
+/// Hauptdokument unbekannt), die erzeugte Präambel bekommt dafür Rückfallzeilen.
+pub(crate) fn export_with_block_codes_mode(
+    doc: &Value,
+    options: &ExportOptions,
+    partial: bool,
+) -> (ExportResult, Vec<(usize, String)>) {
     let custom = options
         .custom_preamble
         .filter(|preamble| !preamble.trim().is_empty());
-    let has_chapters = match custom {
-        Some(preamble) => class_has_chapters(preamble),
-        None => options.settings.has_chapters(),
-    };
+    let has_chapters = effective_has_chapters(options.settings, custom);
     let mut exporter = Exporter::new(options.settings, has_chapters);
+    exporter.own_preamble = custom.is_some();
     exporter.biblatex =
         custom.is_some_and(|preamble| preamble::loaded_packages(preamble).contains("biblatex"));
     if let Some(preamble) = custom {
         exporter.predefined_acronyms = defined_acronym_keys(preamble);
+        exporter.predefined_glossary = defined_glossary_keys(preamble);
     }
+    let (changes_names, changes_always) = match custom {
+        None if partial => (preamble::ChangesNames::ALL_PREFIXED, false),
+        _ => changes_naming(custom),
+    };
+    exporter.changes_names = changes_names;
     let body = exporter.body(doc);
-    let generated_preamble =
+    let mut generated_preamble =
         preamble::generate(options.settings, &exporter.usage, options.addon_preamble);
+    // `\chadded` im Körper (Teildatei, Roh-LaTeX), die erzeugte Präambel legt `\added` an: Rückfallzeilen.
+    for line in changes_setup::missing_alias_lines(&generated_preamble, &body) {
+        generated_preamble.push_str(&line);
+        generated_preamble.push('\n');
+    }
     let missing = custom
         .map(|preamble| preamble::missing_packages(preamble, &exporter.usage))
         .unwrap_or_default();
     // Nur Pakete für eingefügte Zeichnungen/Diagramme ergänzen – andere (z. B. `float` für [H]) laden
     // fremde Dokumente oft auf eigenem Weg; dort bleibt es bei einem Hinweis (Quelltreue).
-    let (added, missing): (Vec<String>, Vec<String>) = missing
-        .into_iter()
-        .partition(|name| matches!(name.as_str(), "tikz" | "circuitikz" | "pgfplots"));
-    let used_preamble = match custom {
-        // Eigene Präambel (fremde Dokumente): fehlende Pakete für eingefügte Inhalte (Skizze, Diagramm …)
-        // mit denselben Zeilen wie in der erzeugten Präambel ergänzen – sonst kompiliert das Dokument nicht.
-        Some(preamble) if !added.is_empty() => format!(
-            "{}\n% Von VisuTeX ergänzt (für eingefügte Inhalte):\n{}\n",
-            preamble.trim_end(),
-            package_lines(&added, &generated_preamble).join("\n")
+    let (added, missing): (Vec<String>, Vec<String>) = missing.into_iter().partition(|name| {
+        matches!(
+            name.as_str(),
+            "tikz" | "circuitikz" | "pgfplots" | "changes"
+        )
+    });
+    // Änderungen nachverfolgen: in der eigenen Präambel nicht definierte Autoren ergänzen
+    // (`changes` bricht sonst mit „You have to define the author“ ab).
+    // `guarded`: ein unsichtbar (z. B. in `\input{makros}`) definiertes Kürzel nicht erneut definieren.
+    let author_lines = match custom {
+        Some(preamble) if exporter.usage.changes => preamble::author_definitions(
+            options.settings,
+            &exporter.usage,
+            &preamble::defined_changes_authors(preamble),
+            true,
         ),
+        _ => Vec::new(),
+    };
+    // Sichtbar geladenes `changes` ohne `\chadded`, der Körper benutzt es aber (Review-Nachprüfung N-1:
+    // `ifneeded` nach `\input{makros}`; eingebundene VisuTeX-Teildatei).
+    let alias_lines = custom
+        .map(|preamble| changes_setup::missing_alias_lines(preamble, &body))
+        .unwrap_or_default();
+    let used_preamble = match custom {
+        // Eigene Präambel (fremde Dokumente): fehlende Pakete für eingefügte Inhalte (Skizze, Diagramm,
+        // Änderungen …) mit denselben Zeilen wie in der erzeugten Präambel ergänzen – sonst kompiliert
+        // das Dokument nicht. Vorhandene Zeilen werden nie verändert.
+        Some(preamble)
+            if !added.is_empty() || !author_lines.is_empty() || !alias_lines.is_empty() =>
+        {
+            let (changes, others): (Vec<String>, Vec<String>) =
+                added.iter().cloned().partition(|name| name == "changes");
+            let mut lines = package_lines(&others, &generated_preamble);
+            if !changes.is_empty() {
+                // Eigene `\added`/`\deleted`/`\replaced` → `always` (`\chadded` …), siehe `changes_naming`.
+                lines.extend(preamble::changes_package_lines_for_custom(
+                    options.settings,
+                    changes_always,
+                ));
+            }
+            lines.extend(alias_lines);
+            lines.extend(author_lines);
+            format!(
+                "{}\n% Von VisuTeX ergänzt (für eingefügte Inhalte):\n{}\n",
+                preamble.trim_end(),
+                lines.join("\n")
+            )
+        }
         Some(preamble) => format!("{}\n", preamble.trim_end()),
         None => generated_preamble.clone(),
     };
-    let latex = format!("{used_preamble}\\begin{{document}}\n\n{body}\n\n\\end{{document}}\n");
+    // Text hinter dem Dokumentende (aus der geöffneten Datei) wieder anhängen
+    let after = match options.settings.after_document.as_str() {
+        "" => "\n",
+        text => text,
+    };
+    let (start, end) = (
+        non_empty_or(&options.settings.body_start, "\n\n"),
+        non_empty_or(&options.settings.body_end, "\n\n"),
+    );
+    let latex =
+        format!("{used_preamble}\\begin{{document}}{start}{body}{end}\\end{{document}}{after}");
     let block_lines = block_line_ranges(
         &latex,
         used_preamble.len(),
@@ -2885,7 +3601,30 @@ pub fn export_document(doc: &Value, options: &ExportOptions) -> ExportResult {
             missing.join(", ")
         ));
     }
-    ExportResult {
+    // Review N13: lädt die eigene Präambel `changes` selbst, ändert VisuTeX dessen Optionen nicht.
+    if exporter.usage.changes
+        && options.settings.review.markup == "final"
+        && !added.iter().any(|name| name == "changes")
+        && custom.is_some_and(|preamble| {
+            preamble::changes_names(preamble).is_some()
+                && !preamble.lines().any(|line| {
+                    let line = line.split('%').next().unwrap_or("");
+                    line.contains("changes") && line.contains("final")
+                })
+        })
+    {
+        warnings.push("„Im PDF nur die Endfassung zeigen“ wirkt hier nicht: die eigene Präambel lädt das Paket changes selbst. Bitte dort die Option final ergänzen (\\usepackage[final]{changes}).".to_string());
+    }
+    // Review-Nachprüfung N-2: VisuTeX übergibt die Optionen per `\PassOptionsToPackage` – hat eine
+    // eingelesene Datei (`\input{makros}`) `changes` schon geladen, wirken sie nicht.
+    if exporter.usage.changes
+        && options.settings.review.markup == "final"
+        && added.iter().any(|name| name == "changes")
+        && custom.is_some_and(changes_setup::reads_files)
+    {
+        warnings.push("„Im PDF nur die Endfassung zeigen“ wirkt nicht, falls eine eingelesene Datei (z. B. \\input{…} in der Präambel) das Paket changes schon selbst lädt. Dann bitte dort die Option final ergänzen (\\usepackage[final]{changes}).".to_string());
+    }
+    let result = ExportResult {
         latex,
         preamble: used_preamble,
         generated_preamble,
@@ -2894,14 +3633,48 @@ pub fn export_document(doc: &Value, options: &ExportOptions) -> ExportResult {
         warnings,
         missing_packages: missing,
         block_lines,
+        block_lines_located: false,
+    };
+    (result, exporter.block_codes)
+}
+
+fn non_empty_or<'a>(value: &'a str, fallback: &'a str) -> &'a str {
+    if value.is_empty() {
+        fallback
+    } else {
+        value
     }
+}
+
+/// Leerraum nach `\begin{document}` und vor `\end{document}` eines vollständigen Dokuments – nur wenn er
+/// vom üblichen (zwei Zeilenumbrüche) abweicht, sonst leer.
+pub fn body_margins(source: &str) -> (String, String) {
+    let Some((_, body, _)) = split_document(source) else {
+        return (String::new(), String::new());
+    };
+    if body.trim().is_empty() {
+        return (String::new(), String::new());
+    }
+    let keep = |text: &str| -> String {
+        let text: String = text.chars().filter(|c| *c != '\r').collect();
+        if text == "\n\n" || !text.chars().all(|c| c == ' ' || c == '\n') {
+            String::new()
+        } else {
+            text
+        }
+    };
+    let lead = &body[..body.len() - body.trim_start().len()];
+    let tail = &body[body.trim_end().len()..];
+    (keep(lead), keep(tail))
 }
 
 /// Zerlegt ein vollständiges Dokument in (Präambel, Körper, Rest).
 pub fn split_document(source: &str) -> Option<(String, String, String)> {
     let begin = find_begin_document(source)?;
     let after_begin = source[begin..].find('}').map(|index| begin + index + 1)?;
-    let end = source.rfind("\\end{document}")?;
+    // Wie TeX: das erste `\end{document}`, das weder auskommentiert noch Teil von Beispielcode ist
+    let end = find_in_code(source, "\\end{document}", after_begin)
+        .or_else(|| source.rfind("\\end{document}"))?;
     if end < after_begin {
         return None;
     }
@@ -2910,6 +3683,77 @@ pub fn split_document(source: &str) -> Option<(String, String, String)> {
         source[after_begin..end].to_string(),
         source[end + "\\end{document}".len()..].to_string(),
     ))
+}
+
+/// Umgebungen, deren Inhalt TeX wörtlich liest oder verwirft.
+const VERBATIM_ENVIRONMENTS: [&str; 6] = [
+    "verbatim",
+    "verbatim*",
+    "Verbatim",
+    "lstlisting",
+    "minted",
+    "comment",
+];
+
+/// Erste Stelle ab `from`, an der `needle` als Code steht: nicht in einem Kommentar, nicht in `\verb` und
+/// nicht in einer wörtlichen Umgebung.
+pub fn find_in_code(source: &str, needle: &str, from: usize) -> Option<usize> {
+    let mut offset = from;
+    let mut verbatim: Option<String> = None;
+    for line in source.get(from..)?.split_inclusive('\n') {
+        let mut index = 0;
+        while index < line.len() {
+            let rest = &line[index..];
+            if let Some(end) = &verbatim {
+                match rest.find(end.as_str()) {
+                    Some(found) => {
+                        index += found + end.len();
+                        verbatim = None;
+                        continue;
+                    }
+                    None => break,
+                }
+            }
+            if rest.starts_with(needle) {
+                return Some(offset + index);
+            }
+            if rest.starts_with('%') {
+                break;
+            }
+            if let Some(name) = VERBATIM_ENVIRONMENTS.iter().find(|name| {
+                rest.strip_prefix("\\begin{")
+                    .and_then(|after| after.strip_prefix(**name))
+                    .is_some_and(|after| after.starts_with('}'))
+            }) {
+                verbatim = Some(format!("\\end{{{name}}}"));
+                index += "\\begin{}".len() + name.len();
+                continue;
+            }
+            if let Some(after) = rest.strip_prefix("\\verb") {
+                let after = after.strip_prefix('*').unwrap_or(after);
+                if let Some(delimiter) = after.chars().next().filter(|c| !c.is_alphabetic()) {
+                    let inner = &after[delimiter.len_utf8()..];
+                    let skipped = rest.len() - inner.len();
+                    index += skipped
+                        + inner
+                            .find(delimiter)
+                            .map_or(inner.len(), |end| end + delimiter.len_utf8());
+                    continue;
+                }
+            }
+            // Zeichen nach einem Backslash gehört zum Befehl (`\%` ist kein Kommentar)
+            let mut characters = rest.chars();
+            let first = characters.next().map_or(1, char::len_utf8);
+            index += first;
+            if rest.starts_with('\\') && !rest[1..].starts_with(needle) {
+                if let Some(next) = characters.next().filter(|c| !c.is_alphabetic()) {
+                    index += next.len_utf8();
+                }
+            }
+        }
+        offset += line.len();
+    }
+    None
 }
 
 fn find_begin_document(source: &str) -> Option<usize> {
@@ -2936,6 +3780,40 @@ fn find_begin_document(source: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_rotation_and_crop_round_trip_through_options() {
+        let node = json!({ "type": "image", "attrs": { "rotate": 90, "crop": "2 0 2.5 1" } });
+        let options = image_edit_options(&node);
+        assert_eq!(options, ",angle=90,trim=2mm 0mm 2.5mm 1mm,clip");
+        let full = format!("width=0.5\\linewidth{IMAGE_HEIGHT_LIMIT}{options}");
+        assert_eq!(
+            parse_image_options(&full),
+            Some((0.5, 90, "2 0 2.5 1".to_string()))
+        );
+        // ohne Drehung und Zuschnitt bleibt alles beim Alten
+        assert_eq!(image_edit_options(&json!({ "attrs": {} })), "");
+        assert_eq!(
+            parse_image_options("width=0.8\\linewidth"),
+            Some((0.8, 0, String::new()))
+        );
+        // Fremdes bleibt unberührt
+        assert_eq!(parse_image_options("width=5cm"), None);
+        assert_eq!(parse_image_options("width=0.5\\linewidth,page=2"), None);
+        assert_eq!(
+            parse_image_options("width=0.5\\linewidth,trim=1mm 1mm 1mm 1mm"),
+            None
+        );
+        // ungültige Zuschnittswerte (negativ, falsche Anzahl) schreiben nichts
+        assert_eq!(
+            image_edit_options(&json!({ "attrs": { "crop": "1 2 3" } })),
+            ""
+        );
+        assert_eq!(
+            image_edit_options(&json!({ "attrs": { "crop": "-1 0 0 0" } })),
+            ""
+        );
+    }
 
     #[test]
     fn quantities_with_text_instead_of_numbers_stay_compilable() {
@@ -3082,5 +3960,285 @@ mod tests {
             .latex
             .contains("Hochschule Beispiel\\\\{}\n[Studiengang]"));
         assert!(!exported.latex.contains("\\\\\n["));
+    }
+
+    fn tracked(text: &str, kind: &str, author: &str, group: &str) -> Value {
+        json!({ "type": "text", "text": text, "marks": [
+            { "type": "trackedChange", "attrs": { "kind": kind, "author": author, "comment": "", "group": group, "options": "" } }
+        ] })
+    }
+
+    /// R2.1: Änderungen → `\added`/`\deleted`/`\replaced` (Paket changes), Autoren in der Präambel.
+    #[test]
+    fn tracked_changes_export_as_changes_commands() {
+        let settings = DocumentSettings::from_value(&json!({
+            "bibliography": { "file": "literatur.bib", "style": "ieee" },
+            "review": { "authors": [
+                { "id": "AB", "name": "Anna Beispiel", "color": "blue" },
+                { "id": "ZZ", "name": "Unbenutzt", "color": "red" }
+            ] }
+        }));
+        let mut bold_new = tracked("fett", "replacedNew", "AB", "g1");
+        bold_new["marks"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "type": "bold" }));
+        let mut cite =
+            json!({ "type": "citation", "attrs": { "keys": "knuth", "command": "cite" } });
+        cite["marks"] = json!([{ "type": "trackedChange", "attrs": { "kind": "deleted", "author": "CD", "comment": "", "group": "", "options": "" } }]);
+        let doc = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [
+            { "type": "text", "text": "Es " },
+            tracked("ist", "added", "AB", ""),
+            { "type": "text", "text": " " },
+            tracked("war", "deleted", "AB", ""),
+            { "type": "text", "text": " " },
+            bold_new,
+            tracked("alt", "replacedOld", "AB", "g1"),
+            { "type": "text", "text": " " },
+            tracked("weg ", "deleted", "CD", ""),
+            cite,
+            { "type": "text", "text": "." }
+        ]}]});
+        let exported = export_document(
+            &doc,
+            &ExportOptions {
+                settings: &settings,
+                custom_preamble: None,
+                addon_preamble: &[],
+            },
+        );
+        assert!(
+            exported.body.contains(
+                "Es \\added[id=AB]{ist} \\deleted[id=AB]{war} \\replaced[id=AB]{\\textbf{fett}}{alt} \\deleted[id=CD]{weg {\\cite{knuth}}}."
+            ),
+            "{}",
+            exported.body
+        );
+        assert!(exported
+            .preamble
+            .contains("\\usepackage[commandnameprefix=ifneeded,commentmarkup=margin]{changes}"));
+        assert!(exported
+            .preamble
+            .contains("\\definechangesauthor[name={Anna Beispiel}, color=blue]{AB}"));
+        assert!(exported.preamble.contains("\\definechangesauthor{CD}"));
+        assert!(
+            !exported.preamble.contains("{ZZ}"),
+            "unbenutzte Autoren nicht schreiben"
+        );
+        assert!(exported.warnings.is_empty(), "{:?}", exported.warnings);
+        // Ohne Partner → Einfügung bzw. Löschung mit Warnung
+        let orphan = export_document(
+            &json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [
+                tracked("neu", "replacedNew", "AB", "g1"),
+                { "type": "text", "text": " dazwischen " },
+                tracked("alt", "replacedOld", "AB", "g1")
+            ]}]}),
+            &ExportOptions {
+                settings: &settings,
+                custom_preamble: None,
+                addon_preamble: &[],
+            },
+        );
+        assert!(
+            orphan
+                .body
+                .contains("\\added[id=AB]{neu} dazwischen \\deleted[id=AB]{alt}"),
+            "{}",
+            orphan.body
+        );
+        assert_eq!(orphan.warnings.len(), 1, "{:?}", orphan.warnings);
+        // Endfassung im PDF
+        let final_settings = settings.with_patch(&json!({ "review": { "markup": "final" } }));
+        let final_export = export_document(
+            &doc,
+            &ExportOptions {
+                settings: &final_settings,
+                custom_preamble: None,
+                addon_preamble: &[],
+            },
+        );
+        assert!(final_export.preamble.contains(
+            "\\usepackage[final,commandnameprefix=ifneeded,commentmarkup=margin]{changes}"
+        ));
+    }
+
+    /// Review N2: ein Zeilenumbruch in einer Änderung steht im selben `\added` und kommt beim
+    /// Import wieder als markierter Umbruch zurück (auch am Absatzanfang mit `\mbox{}`).
+    #[test]
+    fn tracked_hard_break_stays_inside_the_change() {
+        let settings = DocumentSettings::default();
+        let mut line_break = json!({ "type": "hardBreak" });
+        line_break["marks"] = tracked("x", "added", "AB", "")["marks"].clone();
+        let doc = json!({ "type": "doc", "content": [
+            { "type": "paragraph", "content": [
+                { "type": "text", "text": "Alt " },
+                tracked("neu", "added", "AB", ""),
+                line_break.clone(),
+                tracked("zweite", "added", "AB", ""),
+                { "type": "text", "text": " Ende" }
+            ]},
+            { "type": "paragraph", "content": [
+                line_break,
+                tracked("vorn", "added", "AB", "")
+            ]}
+        ]});
+        let options = ExportOptions {
+            settings: &settings,
+            custom_preamble: None,
+            addon_preamble: &[],
+        };
+        let exported = export_document(&doc, &options);
+        assert!(
+            exported
+                .body
+                .contains("Alt \\added[id=AB]{neu\\\\\nzweite} Ende"),
+            "{}",
+            exported.body
+        );
+        assert!(
+            exported.body.contains("\\added[id=AB]{\\mbox{}\\\\\nvorn}"),
+            "{}",
+            exported.body
+        );
+        let imported = crate::core::import::import_latex(&exported.latex, &settings);
+        let first = &imported.doc["content"][0]["content"];
+        let breaks: Vec<&Value> = first
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|node| node_type(node) == "hardBreak")
+            .collect();
+        assert_eq!(breaks.len(), 1, "{first}");
+        assert_eq!(
+            tracked_change(breaks[0]).map(|change| change.kind),
+            Some("added".to_string()),
+            "{first}"
+        );
+    }
+
+    /// Review N13: „Endfassung im PDF“ bei eigener Präambel, die `changes` selbst lädt → Hinweis;
+    /// lädt VisuTeX das Paket (oder steht `final` schon dort), kein Hinweis.
+    #[test]
+    fn final_markup_with_own_changes_line_warns() {
+        let settings =
+            DocumentSettings::default().with_patch(&json!({ "review": { "markup": "final" } }));
+        let doc = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [
+            tracked("neu", "added", "", "")
+        ]}]});
+        let warns = |preamble: &str| {
+            export_document(
+                &doc,
+                &ExportOptions {
+                    settings: &settings,
+                    custom_preamble: Some(preamble),
+                    addon_preamble: &[],
+                },
+            )
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("Endfassung"))
+        };
+        assert!(warns("\\documentclass{article}\n\\usepackage{changes}\n"));
+        assert!(!warns(
+            "\\documentclass{article}\n\\usepackage[final]{changes}\n"
+        ));
+        assert!(!warns("\\documentclass{article}\n"));
+    }
+
+    /// Originale Optionen bleiben zeichengenau, solange sie zu Kürzel und Kommentar passen.
+    #[test]
+    fn tracked_change_options_are_kept_verbatim() {
+        let change = |author: &str, comment: &str, options: &str| TrackedChange {
+            kind: "added".into(),
+            author: author.into(),
+            comment: comment.into(),
+            group: String::new(),
+            options: options.into(),
+        };
+        assert_eq!(
+            tracked_options(&change(
+                "AB",
+                "Bitte, prüfen",
+                "id = AB,comment={Bitte, prüfen}"
+            )),
+            "[id = AB,comment={Bitte, prüfen}]"
+        );
+        // Kommentar geändert → neu erzeugt, Sonderzeichen geschützt
+        assert_eq!(
+            tracked_options(&change("AB", "50 % & mehr", "id=AB,comment={alt}")),
+            "[id=AB, comment={50 \\% \\& mehr}]"
+        );
+        assert_eq!(tracked_options(&change("", "", "")), "");
+        // Ungültiges Kürzel wird nicht geschrieben
+        assert_eq!(tracked_options(&change("A}B", "", "")), "");
+    }
+
+    /// Fremde Präambel: `changes` und fehlende Autoren werden nur angehängt (Quelltreue).
+    #[test]
+    fn custom_preamble_gets_changes_and_missing_authors() {
+        let settings = DocumentSettings::default();
+        let doc = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [
+            tracked("neu", "added", "AB", ""),
+            tracked("alt", "deleted", "XY", "")
+        ]}]});
+        let export = |preamble: &str| {
+            export_document(
+                &doc,
+                &ExportOptions {
+                    settings: &settings,
+                    custom_preamble: Some(preamble),
+                    addon_preamble: &[],
+                },
+            )
+        };
+        // Review M6 H-1: lädt die eigene Präambel `changes` nicht, immer mit Präfix (`\chadded` …) –
+        // eigene `\added` in `\input{makros}`, `.sty` oder Klasse sind hier unsichtbar.
+        let without = export("\\documentclass{article}");
+        assert!(
+            without.preamble.starts_with(
+                "\\documentclass{article}\n% Von VisuTeX ergänzt (für eingefügte Inhalte):\n\\PassOptionsToPackage{commandnameprefix=always,commentmarkup=margin}{changes}\n\\usepackage{changes}\n\\providecommand{\\chadded}{\\added}\n\\providecommand{\\chdeleted}{\\deleted}\n\\providecommand{\\chreplaced}{\\replaced}\n\\ifcsname c@Changes@addedCountAB\\endcsname\\else\\definechangesauthor{AB}\\fi\n\\ifcsname c@Changes@addedCountXY\\endcsname\\else\\definechangesauthor{XY}\\fi\n"
+            ),
+            "{}",
+            without.preamble
+        );
+        assert!(
+            without.body.contains("\\chadded[id=AB]{neu}"),
+            "{}",
+            without.body
+        );
+        assert!(
+            without.body.contains("\\chdeleted[id=XY]{alt}"),
+            "{}",
+            without.body
+        );
+        assert!(without.missing_packages.is_empty());
+        let input = export("\\documentclass{article}\n\\input{makros}");
+        assert!(
+            input.body.contains("\\chadded[id=AB]{neu}"),
+            "{}",
+            input.body
+        );
+        let with = export("\\documentclass{article}\n\\usepackage[markup=underlined]{changes}\n\\definechangesauthor[name={A. B.}]{AB}");
+        assert!(
+            with.preamble.ends_with(
+                "\\definechangesauthor[name={A. B.}]{AB}\n% Von VisuTeX ergänzt (für eingefügte Inhalte):\n\\ifcsname c@Changes@addedCountXY\\endcsname\\else\\definechangesauthor{XY}\\fi\n"
+            ),
+            "{}",
+            with.preamble
+        );
+        assert_eq!(with.preamble.matches("{changes}").count(), 1);
+        // Eigenes Makro \added im Roh-LaTeX eines fremden Dokuments löst das Paket nicht aus
+        let raw = export_document(
+            &json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [
+                { "type": "rawLatexInline", "attrs": { "latex": "\\added{x}" } }
+            ]}]}),
+            &ExportOptions {
+                settings: &settings,
+                custom_preamble: Some("\\documentclass{article}\n\\newcommand{\\added}[1]{#1}"),
+                addon_preamble: &[],
+            },
+        );
+        assert!(!raw.preamble.contains("changes"), "{}", raw.preamble);
+        assert!(raw.missing_packages.is_empty());
     }
 }

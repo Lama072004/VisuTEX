@@ -11,7 +11,7 @@
 /** `global`: überall (auch Code-Ansicht); `editor`: nur im visuellen Editor. */
 export type ShortcutScope = "global" | "editor";
 
-export type ShortcutCategory = "Datei" | "Bearbeiten" | "Format" | "Absatz" | "Einfügen" | "Ansicht" | "Folien";
+export type ShortcutCategory = "Datei" | "Bearbeiten" | "Format" | "Absatz" | "Einfügen" | "Ansicht" | "Folien" | "Add-ons";
 
 export type ShortcutCommand = {
   id: string;
@@ -22,6 +22,8 @@ export type ShortcutCommand = {
 };
 
 export const SHORTCUT_CATEGORIES: ShortcutCategory[] = ["Datei", "Bearbeiten", "Format", "Absatz", "Einfügen", "Ansicht", "Folien"];
+/** Kategorie der Befehle aus Add-ons (`addon:<id>:<befehl>`, `src/addons/addonCommands.ts`) – nur wenn welche da sind. */
+export const ADDON_CATEGORY: ShortcutCategory = "Add-ons";
 
 export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   { id: "file.new", label: "Neues Dokument", category: "Datei", scope: "global", defaults: ["Ctrl+N"] },
@@ -40,6 +42,7 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   { id: "edit.find", label: "Suchen", category: "Bearbeiten", scope: "editor", defaults: ["Ctrl+F"] },
   { id: "edit.replace", label: "Ersetzen", category: "Bearbeiten", scope: "editor", defaults: ["Ctrl+H"] },
   { id: "edit.formatPainter", label: "Format übertragen", category: "Bearbeiten", scope: "editor", defaults: ["Ctrl+Shift+C"] },
+  { id: "review.trackChanges", label: "Änderungen nachverfolgen ein/aus", category: "Bearbeiten", scope: "editor", defaults: ["Ctrl+Shift+E"] },
 
   { id: "format.bold", label: "Fett", category: "Format", scope: "editor", defaults: ["Ctrl+B"] },
   { id: "format.italic", label: "Kursiv", category: "Format", scope: "editor", defaults: ["Ctrl+I"] },
@@ -55,7 +58,7 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   { id: "paragraph.heading2", label: "Überschrift 2", category: "Absatz", scope: "editor", defaults: ["Ctrl+Alt+2", "Ctrl+Shift+2"] },
   { id: "paragraph.heading3", label: "Überschrift 3", category: "Absatz", scope: "editor", defaults: ["Ctrl+Alt+3", "Ctrl+Shift+3"] },
   { id: "paragraph.alignLeft", label: "Linksbündig", category: "Absatz", scope: "editor", defaults: ["Ctrl+L", "Ctrl+Shift+L"] },
-  { id: "paragraph.alignCenter", label: "Zentriert", category: "Absatz", scope: "editor", defaults: ["Ctrl+E", "Ctrl+Shift+E"] },
+  { id: "paragraph.alignCenter", label: "Zentriert", category: "Absatz", scope: "editor", defaults: ["Ctrl+E"] },
   { id: "paragraph.alignRight", label: "Rechtsbündig", category: "Absatz", scope: "editor", defaults: ["Ctrl+R", "Ctrl+Shift+R"] },
   { id: "paragraph.alignJustify", label: "Blocksatz", category: "Absatz", scope: "editor", defaults: ["Ctrl+J", "Ctrl+Shift+J"] },
   { id: "paragraph.bulletList", label: "Aufzählung", category: "Absatz", scope: "editor", defaults: ["Ctrl+Shift+8"] },
@@ -77,9 +80,11 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   { id: "insert.quantity", label: "Größe mit Einheit", category: "Einfügen", scope: "editor", defaults: [] },
   { id: "insert.codeListing", label: "Quellcode-Listing", category: "Einfügen", scope: "editor", defaults: [] },
 
+  { id: "view.palette", label: "Befehlspalette", category: "Ansicht", scope: "global", defaults: ["Ctrl+Shift+P"] },
   { id: "view.toggleCode", label: "Visuell ↔ Code umschalten", category: "Ansicht", scope: "global", defaults: ["Ctrl+Alt+V"] },
   { id: "view.togglePdf", label: "PDF-Vorschau ein/aus", category: "Ansicht", scope: "global", defaults: ["Ctrl+Alt+P"] },
   { id: "view.showInPdf", label: "Cursorstelle im PDF zeigen", category: "Ansicht", scope: "global", defaults: ["Ctrl+Alt+J"] },
+  { id: "view.focus", label: "Fokus-Modus", category: "Ansicht", scope: "global", defaults: ["Ctrl+Alt+Enter"] },
   { id: "view.toggleOutline", label: "Navigation ein/aus", category: "Ansicht", scope: "global", defaults: [] },
   { id: "view.togglePaged", label: "Seitenansicht ein/aus", category: "Ansicht", scope: "global", defaults: [] },
   { id: "view.toggleRuler", label: "Lineal ein/aus", category: "Ansicht", scope: "global", defaults: [] },
@@ -88,10 +93,16 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   { id: "view.zoomOut", label: "Verkleinern", category: "Ansicht", scope: "global", defaults: ["Ctrl+-"] },
   { id: "view.zoomReset", label: "Zoom 100 %", category: "Ansicht", scope: "global", defaults: ["Ctrl+0"] },
   { id: "view.slides", label: "Folien-Editor öffnen", category: "Ansicht", scope: "global", defaults: [] },
+  // Fenster (F41): Strg+Umschalt+N ist „Neue Folie“ – daher Strg+Alt+N
+  { id: "window.new", label: "Neues Fenster", category: "Ansicht", scope: "global", defaults: ["Ctrl+Alt+N"] },
+  { id: "window.next", label: "Nächstes Fenster", category: "Ansicht", scope: "global", defaults: ["Ctrl+Tab"] },
+  { id: "window.previous", label: "Vorheriges Fenster", category: "Ansicht", scope: "global", defaults: ["Ctrl+Shift+Tab"] },
 
   { id: "slides.newSlide", label: "Neue Folie", category: "Folien", scope: "global", defaults: ["Ctrl+Shift+N"] },
   { id: "slides.textBox", label: "Textfeld einfügen", category: "Folien", scope: "global", defaults: [] },
   { id: "slides.duplicate", label: "Auswahl duplizieren", category: "Folien", scope: "global", defaults: ["Ctrl+D"] },
+  { id: "slides.group", label: "Gruppieren", category: "Folien", scope: "global", defaults: ["Ctrl+G"] },
+  { id: "slides.ungroup", label: "Gruppierung aufheben", category: "Folien", scope: "global", defaults: ["Ctrl+Shift+G"] },
   { id: "slides.present", label: "Bildschirmpräsentation", category: "Folien", scope: "global", defaults: ["F11"] },
   { id: "slides.grid", label: "Raster ein/aus", category: "Folien", scope: "global", defaults: [] },
 ];
@@ -200,17 +211,25 @@ export function formatCombo(combo: string, language: string = "de"): string {
 /** Gespeicherte Abweichungen von der Standardbelegung: Befehl → Kombinationen. */
 export type ShortcutOverrides = Record<string, string[]>;
 
-export function bindingsFor(id: string, overrides: ShortcutOverrides): string[] {
-  const command = SHORTCUT_COMMANDS.find((entry) => entry.id === id);
+/**
+ * Feste Befehle plus `extra` (Befehle der Add-ons). Die festen stehen zuerst: bei gleicher Kombination
+ * gewinnt der feste Befehl (siehe `resolveBindings`).
+ */
+export function allCommands(extra: ShortcutCommand[] = []): ShortcutCommand[] {
+  return extra.length === 0 ? SHORTCUT_COMMANDS : [...SHORTCUT_COMMANDS, ...extra];
+}
+
+export function bindingsFor(id: string, overrides: ShortcutOverrides, extra: ShortcutCommand[] = []): string[] {
+  const command = allCommands(extra).find((entry) => entry.id === id);
   const list = Object.prototype.hasOwnProperty.call(overrides, id) ? overrides[id] : command?.defaults ?? [];
   return list.map(normalizeCombo);
 }
 
 /** Kombination → Befehl (bei Doppelbelegung gewinnt der zuerst gelistete Befehl). */
-export function resolveBindings(overrides: ShortcutOverrides): Map<string, string> {
+export function resolveBindings(overrides: ShortcutOverrides, extra: ShortcutCommand[] = []): Map<string, string> {
   const map = new Map<string, string>();
-  for (const command of SHORTCUT_COMMANDS) {
-    for (const combo of bindingsFor(command.id, overrides)) {
+  for (const command of allCommands(extra)) {
+    for (const combo of bindingsFor(command.id, overrides, extra)) {
       if (!map.has(combo)) map.set(combo, command.id);
     }
   }
@@ -218,11 +237,11 @@ export function resolveBindings(overrides: ShortcutOverrides): Map<string, strin
 }
 
 /** Befehl, der `combo` bereits verwendet (außer `exceptId`). */
-export function conflictFor(combo: string, overrides: ShortcutOverrides, exceptId?: string): ShortcutCommand | null {
+export function conflictFor(combo: string, overrides: ShortcutOverrides, exceptId?: string, extra: ShortcutCommand[] = []): ShortcutCommand | null {
   const normalized = normalizeCombo(combo);
   return (
-    SHORTCUT_COMMANDS.find(
-      (command) => command.id !== exceptId && bindingsFor(command.id, overrides).includes(normalized),
+    allCommands(extra).find(
+      (command) => command.id !== exceptId && bindingsFor(command.id, overrides, extra).includes(normalized),
     ) ?? null
   );
 }
@@ -232,16 +251,17 @@ export function conflictFor(combo: string, overrides: ShortcutOverrides, exceptI
  * anderen Befehlen. Abweichungen, die wieder der Standardbelegung entsprechen,
  * werden aus den Überschreibungen entfernt.
  */
-export function assignShortcut(overrides: ShortcutOverrides, id: string, combos: string[]): ShortcutOverrides {
+export function assignShortcut(overrides: ShortcutOverrides, id: string, combos: string[], extra: ShortcutCommand[] = []): ShortcutOverrides {
   const normalized = [...new Set(combos.map(normalizeCombo))];
   const next: ShortcutOverrides = { ...overrides, [id]: normalized };
-  for (const command of SHORTCUT_COMMANDS) {
+  const commands = allCommands(extra);
+  for (const command of commands) {
     if (command.id === id) continue;
-    const current = bindingsFor(command.id, next);
+    const current = bindingsFor(command.id, next, extra);
     const filtered = current.filter((combo) => !normalized.includes(combo));
     if (filtered.length !== current.length) next[command.id] = filtered;
   }
-  for (const command of SHORTCUT_COMMANDS) {
+  for (const command of commands) {
     if (!Object.prototype.hasOwnProperty.call(next, command.id)) continue;
     const defaults = command.defaults.map(normalizeCombo);
     const value = next[command.id];

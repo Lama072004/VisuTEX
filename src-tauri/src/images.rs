@@ -10,6 +10,10 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 pub const IMAGE_FOLDER: &str = "Abbildungen";
+/// Zählernamen je Bildname (`bild.png`, `bild-1.png` …), bevor der Inhalts-Prüfwert den Namen bildet.
+const STORE_COUNTER_NAMES: usize = 8;
+/// Weitere Versuche mit Prüfwert im Namen (nur bei Kollision oder gesperrten Dateien).
+const STORE_HASH_NAMES: usize = 16;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,31 +58,82 @@ pub fn sanitize_stem(stem: &str) -> String {
 }
 
 /// Schreibt `bytes` als `Abbildungen/<stem>.<ext>`; gleicher Inhalt wird
-/// wiederverwendet, abweichender Inhalt bekommt einen Zähler-Suffix.
+/// wiederverwendet, abweichender Inhalt bekommt einen Zähler-Suffix (nach einigen Versuchen den
+/// Prüfwert des Inhalts).
 fn store(project_root: &Path, stem: &str, extension: &str, bytes: &[u8]) -> Result<String, String> {
     let folder = project_root.join(IMAGE_FOLDER);
     std::fs::create_dir_all(&folder).map_err(|error| {
         format!("Ordner „{IMAGE_FOLDER}“ konnte nicht angelegt werden: {error}")
     })?;
     let stem = sanitize_stem(stem);
-    for counter in 0..10_000 {
-        let name = if counter == 0 {
-            format!("{stem}.{extension}")
-        } else {
-            format!("{stem}-{counter}.{extension}")
-        };
+    // Wenige Zählernamen (`bild-1.png` …), danach ein Name aus dem Inhalt: So bleibt die Zahl der
+    // Vergleiche je Bild klein, auch wenn ein (präpariertes) Word-Dokument tausende Bilder mit
+    // gleichem Namen enthält (früher wurden dann alle Vorgänger gelesen – quadratisch).
+    let hash = content_hash(bytes);
+    let candidates = (0..STORE_COUNTER_NAMES)
+        .map(|counter| {
+            if counter == 0 {
+                format!("{stem}.{extension}")
+            } else {
+                format!("{stem}-{counter}.{extension}")
+            }
+        })
+        .chain((0..STORE_HASH_NAMES).map(|counter| {
+            if counter == 0 {
+                format!("{stem}-{hash}.{extension}")
+            } else {
+                format!("{stem}-{hash}-{counter}.{extension}")
+            }
+        }));
+    for name in candidates {
         let target = folder.join(&name);
+        // andere Größe = anderer Inhalt: ohne Lesen weiter
+        if std::fs::metadata(&target).is_ok_and(|metadata| metadata.len() != bytes.len() as u64) {
+            continue;
+        }
         match std::fs::read(&target) {
             Ok(existing) if existing == bytes => return Ok(format!("{IMAGE_FOLDER}/{name}")),
             Ok(_) => continue,
-            Err(_) => {
-                std::fs::write(&target, bytes)
-                    .map_err(|error| format!("Bild konnte nicht gespeichert werden: {error}"))?;
-                return Ok(format!("{IMAGE_FOLDER}/{name}"));
+            // Nur „nicht vorhanden“ heißt frei; Zugriff verweigert/gesperrt darf nie überschreiben.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match create_new(&target, bytes) {
+                    Ok(()) => return Ok(format!("{IMAGE_FOLDER}/{name}")),
+                    // gleichzeitig angelegt: Namen erneut prüfen (gleicher Inhalt wird wiederverwendet)
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        if std::fs::read(&target).is_ok_and(|existing| existing == bytes) {
+                            return Ok(format!("{IMAGE_FOLDER}/{name}"));
+                        }
+                    }
+                    Err(error) => {
+                        return Err(format!("Bild konnte nicht gespeichert werden: {error}"))
+                    }
+                }
+            }
+            Err(error) => {
+                return Err(format!(
+                    "„{}“ konnte nicht geprüft werden: {error}",
+                    target.display()
+                ))
             }
         }
     }
     Err("Kein freier Dateiname im Bildordner gefunden.".into())
+}
+
+/// Legt `target` nur an, wenn es noch nicht existiert (`create_new`), und schreibt es auf den
+/// Datenträger; bei einem Fehler beim Schreiben bleibt keine halbe Datei zurück.
+fn create_new(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    let result = file.write_all(bytes).and_then(|()| file.sync_all());
+    if result.is_err() {
+        drop(file);
+        let _ = std::fs::remove_file(target);
+    }
+    result
 }
 
 fn dimensions(bytes: &[u8]) -> (Option<u32>, Option<u32>) {
@@ -100,17 +155,9 @@ fn to_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(output.into_inner())
 }
 
+/// SVG → PDF ohne Datei- oder Netzzugriff (Bildverweise nur als `data:`-URL, siehe `core::svg`).
 pub fn svg_to_pdf(svg: &[u8]) -> Result<Vec<u8>, String> {
-    let mut options = svg2pdf::usvg::Options::default();
-    options.fontdb_mut().load_system_fonts();
-    let tree = svg2pdf::usvg::Tree::from_data(svg, &options)
-        .map_err(|error| format!("SVG konnte nicht gelesen werden: {error}"))?;
-    svg2pdf::to_pdf(
-        &tree,
-        svg2pdf::ConversionOptions::default(),
-        svg2pdf::PageOptions::default(),
-    )
-    .map_err(|error| format!("SVG konnte nicht nach PDF konvertiert werden: {error}"))
+    crate::core::svg::to_pdf(svg)
 }
 
 /// Konvertiert Bilddaten in ein LaTeX-taugliches Format und legt sie ab.
@@ -230,6 +277,70 @@ mod tests {
         assert!(store_image_bytes(&root, "x", "eps", b"%!PS").is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn word_export_reads_only_project_images() {
+        let base = std::env::temp_dir().join(format!("visutex-docx-img-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("projekt");
+        std::fs::create_dir_all(root.join("abb")).unwrap();
+        let gif = base64::engine::general_purpose::STANDARD
+            .decode("R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==")
+            .unwrap();
+        let png = to_png(&gif).unwrap();
+        std::fs::write(root.join("abb/logo.png"), &png).unwrap();
+        std::fs::write(base.join("draussen.png"), &png).unwrap();
+        let outside_abs = base.join("draussen.png").display().to_string();
+        assert!(matches!(
+            docx_project_image(&root, "abb/logo.png", ""),
+            Ok(Some(_))
+        ));
+        assert!(matches!(
+            docx_project_image(&root, "logo", "\\graphicspath{{abb/}}"),
+            Ok(Some(_))
+        ));
+        assert!(matches!(
+            docx_project_image(&root, "fehlt.png", ""),
+            Ok(None)
+        ));
+        for refused in [
+            "../draussen.png",
+            outside_abs.as_str(),
+            r"\\visutex-test-host.invalid\freigabe\bild.png",
+            "//visutex-test-host.invalid/freigabe/bild.png",
+        ] {
+            assert_eq!(
+                docx_project_image(&root, refused, "").err(),
+                Some(DocxImageSkip::Outside),
+                "{refused}"
+            );
+        }
+        // Suchordner außerhalb des Projekts werden nicht benutzt
+        assert!(matches!(
+            docx_project_image(&root, "draussen", "\\graphicspath{{../}}"),
+            Ok(None)
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn many_images_with_the_same_name_get_distinct_files_quickly() {
+        let root = std::env::temp_dir().join(format!("visutex-images-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut paths = std::collections::HashSet::new();
+        for index in 0..60u32 {
+            let bytes = format!("Inhalt {index}").into_bytes();
+            let path = store(&root, "image1", "png", &bytes).expect("gespeichert");
+            assert!(paths.insert(path.clone()), "{path}");
+            // gleicher Inhalt → gleiche Datei
+            assert_eq!(store(&root, "image1", "png", &bytes).expect("wieder"), path);
+        }
+        assert!(paths.contains("Abbildungen/image1.png"));
+        assert!(paths.contains("Abbildungen/image1-7.png"));
+        let hashed = format!("Abbildungen/image1-{}.png", content_hash(b"Inhalt 8"));
+        assert!(paths.contains(&hashed), "{hashed}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 /// Bild für den Folien-Editor: als data:-URL (PNG/JPEG/SVG bleiben erhalten,
@@ -308,15 +419,111 @@ pub fn slide_image(source: &Path) -> Result<SlideImage, String> {
 }
 
 fn svg_size(svg: &[u8]) -> (Option<u32>, Option<u32>) {
-    let options = svg2pdf::usvg::Options::default();
-    match svg2pdf::usvg::Tree::from_data(svg, &options) {
-        Ok(tree) => {
-            let size = tree.size();
-            (
-                Some(size.width().round() as u32),
-                Some(size.height().round() as u32),
-            )
+    crate::core::svg::size(svg)
+}
+
+// ------------------------------------------------------------------ Word-Export
+
+/// Höchstgröße einer Bilddatei für den Word-Export.
+const MAX_EXPORT_IMAGE: u64 = 64 * 1024 * 1024;
+/// EMU je Pixel bei 96 dpi (Word-Maß)
+const EMU_PER_PIXEL: u64 = 9_525;
+/// EMU je PostScript-Punkt
+const EMU_PER_POINT: f32 = 12_700.0;
+
+/// Bilddaten für Word: PNG/JPEG/GIF/BMP/TIFF unverändert, WebP → PNG, PDF-Grafik → PNG (erste
+/// Seite). `None`: nicht lesbar oder kein unterstütztes Format.
+pub fn docx_image(extension: &str, bytes: Vec<u8>) -> Option<crate::core::docx::LoadedImage> {
+    let extension = extension.to_ascii_lowercase();
+    let raster = |extension: &str, bytes: Vec<u8>| {
+        let (width, height) = match dimensions(&bytes) {
+            (Some(width), Some(height)) => (width, height),
+            _ => return None,
+        };
+        Some(crate::core::docx::LoadedImage {
+            bytes,
+            extension: extension.to_string(),
+            width_emu: u64::from(width) * EMU_PER_PIXEL,
+            height_emu: u64::from(height) * EMU_PER_PIXEL,
+        })
+    };
+    match extension.as_str() {
+        "png" | "gif" | "bmp" => raster(&extension, bytes),
+        "jpg" | "jpeg" => raster("jpeg", bytes),
+        "tif" | "tiff" => raster("tiff", bytes),
+        "webp" => raster("png", to_png(&bytes).ok()?),
+        "pdf" => {
+            let stored = crate::pdf::load(bytes).ok()?;
+            let view = crate::pdf::page_view(&stored, 0)?;
+            let (png, _, _) = crate::pdf::render_region_png(&stored, 0, view, 3.0).ok()?;
+            Some(crate::core::docx::LoadedImage {
+                bytes: png,
+                extension: "png".into(),
+                width_emu: (view.width * EMU_PER_POINT) as u64,
+                height_emu: (view.height * EMU_PER_POINT) as u64,
+            })
         }
-        Err(_) => (None, None),
+        _ => None,
     }
+}
+
+/// Warum ein Projektbild nicht in die Word-Datei kam (für die Hinweise nach dem Export).
+#[derive(Clone, Debug, PartialEq)]
+pub enum DocxImageSkip {
+    /// Pfad zeigt aus dem Projektordner heraus (absolut, `..`, Netzpfad, Verknüpfung nach außen)
+    Outside,
+    /// größer als [`MAX_EXPORT_IMAGE`]
+    TooLarge,
+}
+
+/// Projektbild für den Word-Export: nur Dateien **innerhalb** des Projektordners (auch nach
+/// Auflösen von Verknüpfungen) und höchstens [`MAX_EXPORT_IMAGE`] groß; die Größe wird vor dem
+/// Lesen geprüft. Absolute Pfade, `..` und Netzpfade (`\\rechner\…`) werden abgelehnt, **ohne**
+/// das Dateisystem zu berühren. `Ok(None)`: nicht gefunden bzw. nicht lesbar.
+pub fn docx_project_image(
+    root: &Path,
+    latex_path: &str,
+    preamble: &str,
+) -> Result<Option<crate::core::docx::LoadedImage>, DocxImageSkip> {
+    use crate::core::settings::is_safe_relative_path;
+    let path = latex_path.trim().trim_matches('"');
+    if path.is_empty() {
+        return Ok(None);
+    }
+    if !is_safe_relative_path(path) {
+        return Err(DocxImageSkip::Outside);
+    }
+    // nur Suchordner aus \graphicspath, die im Projektordner liegen
+    let search: Vec<String> = crate::files::graphics_paths(preamble)
+        .into_iter()
+        .filter(|folder| {
+            let folder = folder.replace('\\', "/");
+            let folder = folder.trim_start_matches("./");
+            folder.is_empty() || is_safe_relative_path(folder)
+        })
+        .collect();
+    let Some(found) = crate::files::resolve_graphic(root, path, &search) else {
+        return Ok(None);
+    };
+    let (Ok(found), Ok(root)) = (found.canonicalize(), root.canonicalize()) else {
+        return Ok(None);
+    };
+    if !found.starts_with(&root) {
+        return Err(DocxImageSkip::Outside);
+    }
+    let Ok(metadata) = std::fs::metadata(&found) else {
+        return Ok(None);
+    };
+    if metadata.len() > MAX_EXPORT_IMAGE {
+        return Err(DocxImageSkip::TooLarge);
+    }
+    let Some(extension) = found
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_string())
+    else {
+        return Ok(None);
+    };
+    Ok(std::fs::read(&found)
+        .ok()
+        .and_then(|bytes| docx_image(&extension, bytes)))
 }

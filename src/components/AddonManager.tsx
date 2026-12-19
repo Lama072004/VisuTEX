@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, Download, FilePlus, FolderOpen, FolderSearch, ImagePlus, Package, Pencil, Plus, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { api, errorText } from "../api";
-import type { AddonManifest, AddonProblem, InstalledAddon, Snippet } from "../api";
+import type { AddonManifest, AddonProblem, AddonRuntimeStatus, InstalledAddon, Snippet } from "../api";
+import { AddonRuntimePanel } from "../addons/AddonRuntimePanel";
 import { useT } from "../i18n";
 import { AddonIcon, isSvgIcon } from "./AddonIcon";
 import { AddonInstallDialog } from "./AddonInstallDialog";
@@ -290,9 +291,11 @@ export function AddonManager({ onChanged }: { onChanged: () => void }) {
   const [editing, setEditing] = useState<{ manifest: AddonManifest; icons: Record<string, string>; isNew: boolean } | null>(null);
   const [installPath, setInstallPath] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [runtime, setRuntime] = useState<Record<string, AddonRuntimeStatus>>({});
   const reload = async () => {
     try {
       setAddons(await api.addonsList());
+      setRuntime(Object.fromEntries((await api.addonsRuntimeStatus()).map((status) => [status.id, status])));
       setProblems(await api.addonsProblems());
       setError("");
     } catch (loadError) {
@@ -302,6 +305,26 @@ export function AddonManager({ onChanged }: { onChanged: () => void }) {
   useEffect(() => {
     void reload();
   }, []);
+  // Zustand der Code-Add-ons: Ereignisse bei jedem Wechsel, dazu ein Takt für „offene Anfragen/antwortet nicht“
+  const hasCode = addons.some((addon) => addon.hasCode);
+  useEffect(() => {
+    let active = true;
+    let off: (() => void) | null = null;
+    void api.onAddonStatus((status) => setRuntime((current) => ({ ...current, [status.id]: status }))).then((unlisten) => (active ? (off = unlisten) : unlisten()));
+    const poll = hasCode
+      ? window.setInterval(() => {
+          void api
+            .addonsRuntimeStatus()
+            .then((list) => active && setRuntime(Object.fromEntries(list.map((status) => [status.id, status]))))
+            .catch(() => undefined);
+        }, 2000)
+      : null;
+    return () => {
+      active = false;
+      off?.();
+      if (poll !== null) window.clearInterval(poll);
+    };
+  }, [hasCode]);
   const changed = async () => {
     await reload();
     onChanged();
@@ -382,7 +405,27 @@ export function AddonManager({ onChanged }: { onChanged: () => void }) {
             <AddonIcon icon={addon.manifest.icon ?? ""} icons={addon.icons} fallback={<Package size={22} />} className="addon-list-icon" />
             <div className="addon-info">
               <strong>{addon.manifest.name}</strong> <small>{addon.manifest.version}{addon.builtin ? ` · ${t("mitgeliefert")}` : ""}{addon.manifest.author ? ` · ${addon.manifest.author}` : ""}</small>
+              {addon.fromEnv && <span className="addon-dev-badge">VISUTEX_ADDON_DEV</span>}
+              {addon.hasCode && <span className="addon-code-badge">{t("führt Code aus")}</span>}
               <p>{addon.manifest.description}</p>
+              {addon.hasCode && (
+                <label className="addon-code-ack small">
+                  <input
+                    type="checkbox"
+                    checked={addon.codeEnabled}
+                    onChange={async (event) => {
+                      try {
+                        await api.addonsSetCodeEnabled(addon.manifest.id, event.currentTarget.checked);
+                        await changed();
+                      } catch (toggleError) {
+                        await dialogs.alert(t("Add-on"), errorText(toggleError));
+                      }
+                    }}
+                  />
+                  <span>{t("Code aktiv")}</span>
+                </label>
+              )}
+              {addon.hasCode && <AddonRuntimePanel addon={addon} status={runtime[addon.manifest.id]} onChanged={() => void changed()} />}
               <small className="muted">
                 {addon.manifest.snippets.length} {addon.manifest.snippets.length === 1 ? t("Baustein") : t("Bausteine")} ·{" "}
                 {addon.manifest.preamble.length} {addon.manifest.preamble.length === 1 ? t("Präambelzeile") : t("Präambelzeilen")} ·{" "}
@@ -404,7 +447,7 @@ export function AddonManager({ onChanged }: { onChanged: () => void }) {
               />
               <span />
             </label>
-            {!addon.builtin && (
+            {!addon.builtin && !addon.fromEnv && (
               <button type="button" className="icon-button" title={t("Bearbeiten")} onClick={() => setEditing({ manifest: addon.manifest, icons: addon.icons, isNew: false })}>
                 <Pencil size={16} />
               </button>
@@ -429,7 +472,7 @@ export function AddonManager({ onChanged }: { onChanged: () => void }) {
             >
               <Upload size={16} />
             </button>
-            {!addon.builtin && (
+            {!addon.builtin && !addon.fromEnv && (
               <button
                 type="button"
                 className="icon-button danger"
@@ -437,8 +480,18 @@ export function AddonManager({ onChanged }: { onChanged: () => void }) {
                 onClick={async () => {
                   const confirmed = await dialogs.confirm({ title: t("Add-on entfernen"), message: `${addon.manifest.name}?`, confirmLabel: t("Entfernen"), danger: true });
                   if (confirmed !== true) return;
+                  // Einstellungen und Daten bleiben, außer der Nutzer wählt ausdrücklich „Daten löschen“ (Vorgabe: nein)
+                  const wipe = addon.hasCode
+                    ? await dialogs.confirm({
+                        title: t("Add-on entfernen"),
+                        message: t("Einstellungen und Daten des Add-ons ebenfalls löschen?"),
+                        confirmLabel: t("Daten löschen"),
+                        cancelLabel: t("Behalten"),
+                        danger: true,
+                      })
+                    : false;
                   try {
-                    await api.addonsRemove(addon.manifest.id);
+                    await api.addonsRemove(addon.manifest.id, wipe === true);
                     await changed();
                   } catch (removeError) {
                     await dialogs.alert(t("Add-on"), errorText(removeError));

@@ -219,9 +219,11 @@ pub fn prepare_for_engine(latex: &str, project_root: Option<&Path>) -> Prepared 
     let latex = strip_document_metadata(latex, &mut metadata_notes);
     let mut prepared = prepare_packages(&latex);
     prepared.notes.splice(0..0, metadata_notes);
-    if let Some(root) = project_root {
-        prepared.latex = replace_missing_graphics(&prepared.latex, root, &mut prepared.notes);
-    }
+    // Ohne Projektordner (ungespeichertes Dokument) gilt jede relative Bilddatei als fehlend: eine
+    // nicht gefundene Datei brächte die PDF-Ausgabe der Engine zum Absturz.
+    let nowhere = std::env::temp_dir().join("visutex-kein-projektordner");
+    let root = project_root.unwrap_or(&nowhere);
+    prepared.latex = replace_missing_graphics(&prepared.latex, root, &mut prepared.notes);
     prepared
 }
 
@@ -480,6 +482,17 @@ mod tests {
             None,
         );
         assert!(!own_font.latex.contains("lmodern"));
+    }
+
+    #[test]
+    fn unsaved_document_gets_placeholders_for_relative_images() {
+        // ohne Projektordner liegt keine relative Bilddatei vor: Platzhalter statt Engine-Absturz
+        let source = "\\documentclass{article}\n\\begin{document}\n\\includegraphics[width=5cm]{Abbildungen/eingebettet-abc.png}\n\\end{document}\n";
+        let prepared = prepare_for_engine(source, None);
+        assert!(prepared
+            .latex
+            .contains("\\visutexmissinggraphic{5cm}{Abbildungen/eingebettet-abc.png}"));
+        assert_eq!(prepared.latex.lines().count(), source.lines().count());
     }
 
     #[test]

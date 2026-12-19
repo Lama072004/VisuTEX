@@ -175,7 +175,14 @@ fn strip_runtime_attributes(node: &Value) -> Value {
     Value::Object(result)
 }
 
-/// Alle Projektdateien, auf die das Dokument verweist (Bilder, Logo, Literatur).
+fn data_file(link: Option<&Value>) -> String {
+    link.and_then(|link| link.get("file"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Alle Projektdateien, auf die das Dokument verweist (Bilder, Logo, Literatur, Datendateien).
 pub fn referenced_files(document: &Value, settings: &DocumentSettings) -> Vec<String> {
     fn walk(node: &Value, files: &mut Vec<String>) {
         let mut push = |path: String| {
@@ -187,6 +194,16 @@ pub fn referenced_files(document: &Value, settings: &DocumentSettings) -> Vec<St
         match node_type(node) {
             "image" => push(attr_str(node, "latexPath")),
             "titlePage" => push(attr_str(node, "logoPath")),
+            // verknüpfte Datendateien reisen mit dem Projekt
+            "table" => push(data_file(attr(node, "dataLink"))),
+            "dataValue" => push(data_file(attr(node, "link"))),
+            "tikzBlock" => {
+                if let Some(source) = crate::core::chart::from_code(&attr_str(node, "code"))
+                    .and_then(|chart| chart.source)
+                {
+                    push(source.file);
+                }
+            }
             "subfigures" => {
                 for item in attr(node, "items")
                     .and_then(Value::as_array)

@@ -5,7 +5,7 @@
  * von den Node-Tests (`getSchema(baseExtensions())`) verwendet. Dadurch prüfen
  * die Tests exakt das Schema, in das der LaTeX-Import seine Ergebnisse lädt.
  */
-import { Extension, Node, mergeAttributes } from "@tiptap/core";
+import { Extension, InputRule, Mark, Node, mergeAttributes } from "@tiptap/core";
 import type { AnyExtension } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
@@ -245,6 +245,51 @@ export const DocumentTextStyle = TextStyle.extend({
   },
 });
 
+/** Art einer nachverfolgten Änderung (Paket `changes`: `\added`, `\deleted`, `\replaced{neu}{alt}`). */
+export type TrackedChangeKind = "added" | "deleted" | "replacedNew" | "replacedOld";
+
+/**
+ * Änderung (Änderungen nachverfolgen). Export/Import in Rust (`export.rs:tracked_marks`,
+ * `import.rs` Zweig `added`/`deleted`/`replaced`). Höchste Priorität: äußerste Marke, damit
+ * Formatierungen innerhalb der Änderung liegen. Gilt auch für Inline-Atome (Zitat, Formel …).
+ */
+export const TrackedChange = Mark.create({
+  name: "trackedChange",
+  priority: 1100,
+  // Vorgabe `excludes`: nur sich selbst – je Stelle genau eine Änderung, verträgt sich mit allen Formaten.
+  inclusive: false,
+  addAttributes() {
+    return {
+      kind: dataAttribute("kind", "added"),
+      /** Kürzel (`id=…`), leer = anonym */
+      author: dataAttribute("author"),
+      comment: dataAttribute("comment"),
+      /** Paarkennung für `replacedNew`/`replacedOld` */
+      group: dataAttribute("group"),
+      /** Originaltext der `[…]`-Optionen (Import); nur im JSON */
+      options: jsonAttribute(""),
+      /** Zeitpunkt (ISO), nur Anzeige/Projektdatei – nicht in der .tex */
+      date: jsonAttribute(""),
+    };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-tracked-change]" }];
+  },
+  renderHTML({ HTMLAttributes, mark }) {
+    const kind = String(mark.attrs.kind);
+    const removal = kind === "deleted" || kind === "replacedOld";
+    return [
+      "span",
+      mergeAttributes(HTMLAttributes, {
+        "data-tracked-change": "",
+        class: `vtx-change ${removal ? "vtx-change-removed" : "vtx-change-inserted"}`,
+        title: [mark.attrs.author, mark.attrs.comment].filter(Boolean).join(": ") || null,
+      }),
+      0,
+    ];
+  },
+});
+
 export const MathBlock = Node.create({
   name: "mathBlock",
   group: "block",
@@ -276,6 +321,21 @@ export const InlineMath = Node.create({
   selectable: true,
   addAttributes() {
     return { latex: dataAttribute("latex") };
+  },
+  /**
+   * `$…$` tippen wird zur Formel im Text (wie in LaTeX). Das Zeichen nach dem öffnenden `$` und vor dem
+   * schließenden darf kein Leerzeichen sein – so bleiben „5 $ und 6 $“ (Beträge) unberührt.
+   */
+  addInputRules() {
+    return [
+      new InputRule({
+        find: /(?:^|[\s(])\$([^\s$](?:[^$]*[^\s$])?)\$$/,
+        handler: ({ state, range, match }) => {
+          const start = range.from + match[0].indexOf("$");
+          state.tr.replaceWith(start, range.to, this.type.create({ latex: match[1] }));
+        },
+      }),
+    ];
   },
   parseHTML() {
     return [{ tag: "span[data-inline-math]" }];
@@ -404,7 +464,7 @@ export const TitlePage = Node.create({
   },
 });
 
-export type DirectoryKind = "contents" | "figures" | "tables" | "acronyms" | "bibliography";
+export type DirectoryKind = "contents" | "figures" | "tables" | "acronyms" | "glossary" | "symbols" | "bibliography";
 
 export const DirectoryBlock = Node.create({
   name: "directoryBlock",
@@ -572,6 +632,36 @@ export const AcronymNode = Node.create({
   },
 });
 
+/** Begriff des Glossars (`\gls{…}`); Beschreibung und Begriff stehen am Knoten, die Definition entsteht beim Export. */
+export const GlossaryTermNode = Node.create({
+  name: "glossaryTerm",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      key: {
+        default: "",
+        parseHTML: (element: HTMLElement) => element.getAttribute("data-glossary") ?? "",
+        renderHTML: (attributes: Record<string, unknown>) => ({ "data-glossary": String(attributes.key ?? "") }),
+      },
+      name: dataAttribute("name"),
+      description: dataAttribute("description"),
+      /** true: Symbol des Symbolverzeichnisses (der Name ist mathematischer LaTeX-Code, z. B. \\omega) */
+      symbol: jsonAttribute(null),
+      /** gls | Gls | glspl | Glspl | glsdesc */
+      command: dataAttribute("command", "gls"),
+    };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-glossary]" }];
+  },
+  renderHTML({ HTMLAttributes, node }) {
+    return ["span", mergeAttributes(HTMLAttributes, { class: "glossary-chip" }), String(node.attrs.name || node.attrs.key)];
+  },
+});
+
 export const CrossReference = Node.create({
   name: "crossReference",
   group: "inline",
@@ -616,6 +706,10 @@ export const DocumentImage = Image.extend({
       widthPercent: dataAttribute("widthPercent", 80),
       /** Unveränderte \includegraphics-Optionen aus importiertem Code (haben Vorrang). */
       graphicsOptions: dataAttribute("graphicsOptions"),
+      /** Drehwinkel in Grad (`angle=`), 0/leer = nicht gedreht */
+      rotate: jsonAttribute(null),
+      /** Zuschnitt „links unten rechts oben“ in mm (`trim=`, `clip`), leer = nicht zugeschnitten */
+      crop: dataAttribute("crop"),
       /** htbp | H | t | b | here(center, nicht gleitend) */
       placement: dataAttribute("placement", "htbp"),
       missingResource: dataAttribute("missingResource"),
@@ -680,6 +774,8 @@ export const DocumentTable = Table.extend({
       label: dataAttribute("label"),
       placement: jsonAttribute(null),
       ...floatAttributes(),
+      /** Verknüpfung zur Datendatei (`DataLink`) */
+      dataLink: jsonAttribute(null),
       /** grid (Gitter) | booktabs | plain (ohne Linien) */
       tableStyle: {
         default: null,
@@ -704,6 +800,41 @@ export const DocumentTable = Table.extend({
           attributes.breakAcrossPages ? { "data-break-across-pages": "true" } : {},
       },
     };
+  },
+});
+
+/** Wert aus einer verknüpften Datendatei im Text; im Code steht nur der Wert. */
+export const DataValue = Node.create({
+  name: "dataValue",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      // als JSON-Attribut, damit Kopieren und Einfügen die Verknüpfung behält
+      link: {
+        default: null,
+        parseHTML: (element: HTMLElement) => {
+          try {
+            return JSON.parse(element.getAttribute("data-link") ?? "null") as unknown;
+          } catch {
+            return null;
+          }
+        },
+        renderHTML: (attributes: Record<string, unknown>) => (attributes.link ? { "data-link": JSON.stringify(attributes.link) } : {}),
+      },
+      text: dataAttribute("text"),
+    };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-value-link]" }];
+  },
+  renderHTML({ HTMLAttributes, node }) {
+    return ["span", mergeAttributes(HTMLAttributes, { "data-value-link": "", class: "quantity-chip data-chip" }), String(node.attrs.text ?? "")];
+  },
+  renderText({ node }) {
+    return String(node.attrs.text ?? "");
   },
 });
 
@@ -891,13 +1022,16 @@ export function baseExtensions(overrides: Record<string, AnyExtension> = {}): An
     Citation,
     Footnote,
     AcronymNode,
+    GlossaryTermNode,
     CrossReference,
     Quantity,
+    DataValue,
     VerticalSpace,
     EnvironmentBlock,
     Maketitle,
     AppendixMarker,
     IncludeBlock,
+    TrackedChange,
     SourceFidelity,
   ];
   return extensions.map((extension) => overrides[extension.name] ?? extension);

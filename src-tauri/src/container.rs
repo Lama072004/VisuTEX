@@ -85,7 +85,9 @@ pub fn write(path: &Path, contents: &Contents) -> Result<Vec<String>, String> {
         }
     };
     files::replace_with(&temporary, path).map_err(|error| {
-        let _ = std::fs::remove_file(&temporary);
+        if !files::temporary_kept(&error) {
+            let _ = std::fs::remove_file(&temporary);
+        }
         format!(
             "„{}“ konnte nicht gespeichert werden: {error}",
             path.display()

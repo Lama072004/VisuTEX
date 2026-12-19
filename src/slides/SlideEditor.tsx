@@ -28,12 +28,22 @@ import {
   ArrowUpToLine,
   Bold,
   BringToFront,
+  ChartColumn,
+  PenTool,
+  Printer,
+  Table2,
   ChevronDown,
   Circle,
   Copy,
   Diamond,
   Eye,
   EyeOff,
+  Group as GroupIcon,
+  Lock,
+  LockOpen,
+  MoveHorizontal,
+  MoveVertical,
+  Ungroup as UngroupIcon,
   FileText,
   Grid3x3,
   ImagePlus,
@@ -58,6 +68,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { api, errorText, isTauri } from "../api";
+import type { PageSize } from "../api";
 import { useDialogs } from "../components/Dialogs";
 import { InlineMath } from "../editor/schema";
 import { InlineMathView } from "../editor/nodeViews";
@@ -67,15 +78,22 @@ import { comboFromEvent, resolveBindings } from "../shortcuts/shortcuts";
 import type { ShortcutOverrides } from "../shortcuts/shortcuts";
 import { renderMath } from "../latex/miniRender";
 import {
-  LAYOUTS,
   PT,
   alignElements,
   boundsOf,
+  applyMaster,
+  changeLayout,
   cloneElements,
   createElement,
+  createFrameSlide,
   createSlide,
+  frameTitle,
   distributeElements,
-  hasText,
+  groupElements,
+  matchSize,
+  ungroupElements,
+  withGroups,
+  masterDeck,
   reorderElements,
   resizeBox,
   round,
@@ -83,9 +101,12 @@ import {
   snapMove,
   textContent,
 } from "./model";
-import type { Alignment, Box, ElementKind, Guide, Handle, LayoutId, ShapeKind, Slide, SlideDeck, SlideElement, SlideFileActions, SlidesSession } from "./model";
+import { BeamerFrame } from "./BeamerFrame";
+import type { Alignment, Box, ElementKind, Guide, Handle, ShapeKind, Slide, SlideDeck, SlideElement, SlideFileActions, SlideLayout, SlidesSession } from "./model";
 import { FONT_STACK, SlideView, elementStyle } from "./SlideView";
 import { slideTextExtensions } from "./textExtensions";
+import { useSlideObjects } from "./SlideObjects";
+import { PdfSlide, Presenter } from "./Presenter";
 import "./slides.css";
 
 
@@ -105,6 +126,41 @@ type Props = {
 };
 
 type Tool = { kind: ElementKind; shape?: ShapeKind } | null;
+
+const KIND_NAMES: Record<ElementKind, string> = { text: "Textfeld", shape: "Form", image: "Bild", formula: "Formel", tikz: "Diagramm bzw. Skizze", table: "Tabelle" };
+
+/** Kopierte Elemente folgen keinem Platzhalter mehr (kopierte Folien dagegen schon). */
+const independent = (elements: SlideElement[]) => elements.map(({ inherit: _placeholder, ...element }) => element);
+
+/** Eigenschaften eines Layouts (Master-Ansicht ohne Auswahl). */
+function MasterPanel({ layout, onChange }: { layout: SlideLayout | undefined; onChange: (patch: Partial<SlideLayout>) => void }) {
+  const t = useT();
+  if (!layout) return null;
+  const footer = (patch: Partial<SlideLayout["footer"]>) => onChange({ footer: { ...layout.footer, ...patch } });
+  return (
+    <>
+      <h3>{t("Layout")}</h3>
+      <label className="slide-field block">
+        <span>{t("Name")}</span>
+        <input value={t(layout.name)} onChange={(event) => onChange({ name: event.currentTarget.value })} />
+      </label>
+      <h3>{t("Fußzeile")}</h3>
+      <label className="checkbox">
+        <input type="checkbox" checked={layout.footer.number} onChange={(event) => footer({ number: event.currentTarget.checked })} />
+        {t("Foliennummer")}
+      </label>
+      <label className="checkbox">
+        <input type="checkbox" checked={layout.footer.date} onChange={(event) => footer({ date: event.currentTarget.checked })} />
+        {t("Datum")}
+      </label>
+      <label className="slide-field block">
+        <span>{t("Text in der Mitte")}</span>
+        <input value={layout.footer.text} onChange={(event) => footer({ text: event.currentTarget.value })} />
+      </label>
+      <p className="muted small">{t("Ein Logo oder einen festen Text wie auf einer Folie einfügen. Platzhalter verschieben, um Lage und Größe auf allen Folien zu ändern, die sie nicht selbst verschoben haben.")}</p>
+    </>
+  );
+}
 
 type Drag =
   | { kind: "move"; startX: number; startY: number; origin: Map<string, { x: number; y: number }>; box: Box; moved: boolean; recorded: boolean }
@@ -305,75 +361,17 @@ function NumberField({ label, value, onChange, step = 0.5, min, max, unit }: { l
 
 // ---------------------------------------------------------------- Bildschirmpräsentation
 
-function Presenter({ deck, start, onClose }: { deck: SlideDeck; start: number; onClose: () => void }) {
-  const t = useT();
-  const slides = deck.slides.filter((slide) => !slide.hidden);
-  const [index, setIndex] = useState(() => Math.max(0, Math.min(slides.length - 1, start)));
-  const [viewport, setViewport] = useState({ w: window.innerWidth, h: window.innerHeight });
-  const rootRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  const size = slideSize(deck.aspect);
-  useEffect(() => {
-    const element = rootRef.current;
-    element?.focus();
-    void element?.requestFullscreen?.().catch(() => undefined);
-    const resize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
-    const leave = () => {
-      if (!document.fullscreenElement) closeRef.current();
-    };
-    window.addEventListener("resize", resize);
-    document.addEventListener("fullscreenchange", leave);
-    return () => {
-      window.removeEventListener("resize", resize);
-      document.removeEventListener("fullscreenchange", leave);
-      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
-    };
-  }, []);
-  const next = () => setIndex((value) => Math.min(slides.length - 1, value + 1));
-  const previous = () => setIndex((value) => Math.max(0, value - 1));
-  const scale = Math.min(viewport.w / size.w, viewport.h / size.h);
-  const slide = slides[index];
-  return (
-    <div
-      ref={rootRef}
-      className="slide-presenter"
-      role="dialog"
-      aria-label={t("Bildschirmpräsentation")}
-      tabIndex={-1}
-      onClick={next}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        previous();
-      }}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter", "n"].includes(event.key)) next();
-        else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace", "p"].includes(event.key)) previous();
-        else if (event.key === "Home") setIndex(0);
-        else if (event.key === "End") setIndex(slides.length - 1);
-        else if (event.key === "Escape") onClose();
-        else return;
-        event.preventDefault();
-      }}
-    >
-      {slide ? <SlideView slide={slide} deck={deck} scale={scale} /> : <p>{t("Keine sichtbaren Folien.")}</p>}
-      <div className="slide-presenter-bar" onClick={(event) => event.stopPropagation()}>
-        <button type="button" onClick={previous} aria-label={t("Vorherige Folie")}>‹</button>
-        <span>{index + 1} / {slides.length}</span>
-        <button type="button" onClick={next} aria-label={t("Nächste Folie")}>›</button>
-        <button type="button" onClick={onClose}>{t("Beenden")}</button>
-      </div>
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------- Editor
 
 export default function SlideEditor({ session, onSessionChange, onClose, onFileMenu, onOpenFile, actionsRef, shortcuts, allowOnline, notify }: Props) {
   const t = useT();
   const dialogs = useDialogs();
-  const deck = session.deck;
+  // Folienmaster: derselbe Editor auf den Layouts als „Folien“
+  const [master, setMaster] = useState(false);
+  const masterRef = useRef(master);
+  masterRef.current = master;
+  const returnIndex = useRef(0);
+  const deck = useMemo(() => (master ? masterDeck(session.deck) : session.deck), [master, session.deck]);
   const size = slideSize(deck.aspect);
 
   const sessionRef = useRef(session);
@@ -398,6 +396,8 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
   const [marquee, setMarquee] = useState<Box | null>(null);
   const [drawing, setDrawing] = useState<Box | null>(null);
   const [presenting, setPresenting] = useState<number | null>(null);
+  // Vorführen des gesetzten PDFs statt der Editor-Ansicht
+  const [pdfShow, setPdfShow] = useState<{ pdfId: number; pages: PageSize[]; start: number } | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const dragRef = useRef<Drag | null>(null);
@@ -405,7 +405,11 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
 
   // ------------------------------------------------------------ Zustand ändern
 
-  const commit = useCallback(
+  /** Die bearbeitete Ansicht: die Präsentation bzw. der Master. */
+  const viewDeck = () => (masterRef.current ? masterDeck(sessionRef.current.deck) : sessionRef.current.deck);
+
+  /** Präsentation ersetzen (ein Rückgängig-Schritt, wenn `record`). */
+  const store = useCallback(
     (next: SlideDeck, record = true) => {
       const previous = sessionRef.current;
       if (record) {
@@ -420,9 +424,15 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     [onSessionChange],
   );
 
+  /** Änderung an der Ansicht (`viewDeck()`) übernehmen. */
+  const commit = useCallback(
+    (next: SlideDeck, record = true) => store(masterRef.current ? applyMaster(sessionRef.current.deck, next) : next, record),
+    [store],
+  );
+
   const updateSlide = useCallback(
     (update: (slide: Slide) => Slide, record = true) => {
-      const current = sessionRef.current.deck;
+      const current = viewDeck();
       const position = currentRef.current;
       commit({ ...current, slides: current.slides.map((item, itemIndex) => (itemIndex === position ? update(item) : item)) }, record);
     },
@@ -447,14 +457,14 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     if (!previous) return;
     history.current.future.push(sessionRef.current.deck);
     setEditingId(null);
-    commit(previous, false);
+    store(previous, false);
   };
   const redo = () => {
     const next = history.current.future.pop();
     if (!next) return;
     history.current.past.push(sessionRef.current.deck);
     setEditingId(null);
-    commit(next, false);
+    store(next, false);
   };
 
   // Auswahl auf vorhandene Elemente beschränken (nach Rückgängig, Folienwechsel …)
@@ -483,7 +493,7 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
         updateElements([id], { content: editor.getJSON() }, false);
         // Textfelder wachsen mit dem Inhalt (wie „Form an Text anpassen“).
         requestAnimationFrame(() => {
-          const element = sessionRef.current.deck.slides[currentRef.current]?.elements.find((item) => item.id === id);
+          const element = viewDeck().slides[currentRef.current]?.elements.find((item) => item.id === id);
           const dom = editor.view.dom as HTMLElement;
           if (!element || element.kind !== "text" || !dom.isConnected) return;
           const scaleNow = dom.getBoundingClientRect().width / Math.max(1, element.w - 2 * element.padding);
@@ -510,8 +520,8 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
 
   const startEditing = useCallback(
     (id: string) => {
-      const element = sessionRef.current.deck.slides[currentRef.current]?.elements.find((item) => item.id === id);
-      if (!element || !textEditor || element.kind === "image" || element.kind === "formula" || element.shape === "line" || element.shape === "arrow") return;
+      const element = viewDeck().slides[currentRef.current]?.elements.find((item) => item.id === id);
+      if (!element || !textEditor || element.kind === "image" || element.kind === "formula" || element.kind === "tikz" || element.kind === "table" || element.shape === "line" || element.shape === "arrow") return;
       // Ein Rückgängig-Schritt für die gesamte Bearbeitung
       history.current.past.push(sessionRef.current.deck);
       history.current.future = [];
@@ -544,12 +554,30 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
   const goTo = (position: number) => {
     setEditingId(null);
     setSelection([]);
-    setCurrent(Math.max(0, Math.min(sessionRef.current.deck.slides.length - 1, position)));
+    setCurrent(Math.max(0, Math.min(viewDeck().slides.length - 1, position)));
   };
 
-  const addSlide = (layout: LayoutId) => {
+  const openMaster = () => {
+    const layout = viewDeck().slides[currentRef.current]?.layout;
+    returnIndex.current = currentRef.current;
+    setEditingId(null);
+    setSelection([]);
+    setTool(null);
+    setMaster(true);
+    masterRef.current = true;
+    setCurrent(Math.max(0, sessionRef.current.deck.layouts.findIndex((item) => item.id === layout)));
+  };
+  const closeMaster = () => {
+    setEditingId(null);
+    setSelection([]);
+    setMaster(false);
+    masterRef.current = false;
+    setCurrent(returnIndex.current);
+  };
+
+  const addSlide = (layout: string) => {
     const current = sessionRef.current.deck;
-    const created = createSlide(layout, current.aspect);
+    const created = current.beamer ? createFrameSlide() : createSlide(layout, current.aspect, current.layouts);
     const slides = [...current.slides];
     slides.splice(currentRef.current + 1, 0, created);
     commit({ ...current, slides });
@@ -558,6 +586,8 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
   const duplicateSlide = () => {
     const current = sessionRef.current.deck;
     const copy: Slide = { ...structuredClone(current.slides[currentRef.current]), id: `${Date.now().toString(36)}d` };
+    // Beamer-Dokument: Text vor der Folie (z. B. \section) gehört nur dem Original
+    if (copy.frame) copy.before = "\n";
     copy.elements = cloneElements(copy.elements, 0);
     const slides = [...current.slides];
     slides.splice(currentRef.current + 1, 0, copy);
@@ -583,14 +613,7 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     commit({ ...current, slides });
     goTo(to);
   };
-  const applyLayout = (layout: LayoutId) => {
-    // Vorhandene Inhalte bleiben, Platzhalter des Layouts kommen hinzu, leere alte Platzhalter entfallen.
-    const fresh = createSlide(layout, sessionRef.current.deck.aspect);
-    updateSlide((item) => ({
-      ...item,
-      elements: [...item.elements.filter((element) => !(element.role && !hasText(element.content))), ...fresh.elements],
-    }));
-  };
+  const applyLayout = (layout: SlideLayout) => updateSlide((item) => changeLayout(item, layout));
 
   // ------------------------------------------------------------ Elemente
 
@@ -599,6 +622,14 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     setSelection([element.id]);
     if (edit) requestAnimationFrame(() => startEditing(element.id));
   };
+
+  const objects = useSlideObjects({
+    deck,
+    allowOnline,
+    notify,
+    add: (element) => addElement(element),
+    update: (id, patch, record) => updateElements([id], patch, record),
+  });
 
   const defaultsFor = (kind: ElementKind, shape?: ShapeKind): Partial<SlideElement> => {
     if (kind === "text") return { content: textContent([""]), fontSize: 18 };
@@ -653,30 +684,39 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     requestAnimationFrame(() => formulaInputRef.current?.focus());
   };
 
+  /** Ausgewählte Elemente, die sich verschieben bzw. löschen lassen. */
+  const unlockedSelection = () => selectedElements.filter((element) => !element.locked).map((element) => element.id);
   const deleteSelection = () => {
     if (selection.length === 0) return;
-    updateSlide((item) => ({ ...item, elements: item.elements.filter((element) => !selection.includes(element.id)) }));
-    setSelection([]);
+    const removable = unlockedSelection();
+    updateSlide((item) => ({ ...item, elements: item.elements.filter((element) => !removable.includes(element.id)) }));
+    if (removable.length < selection.length) notify(t("Gesperrte Elemente bleiben erhalten."));
+    setSelection(selection.filter((id) => !removable.includes(id)));
   };
+  const group = () => updateSlide((item) => ({ ...item, elements: groupElements(item.elements, selection) }));
+  const ungroup = () => updateSlide((item) => ({ ...item, elements: ungroupElements(item.elements, selection) }));
+  const allLocked = selectedElements.length > 0 && selectedElements.every((element) => element.locked);
+  const toggleLock = () => updateElements(selection, { locked: !allLocked });
+  const sameSize = (dimension: "w" | "h") => updateSlide((item) => ({ ...item, elements: matchSize(item.elements, selection, dimension) }));
   const copySelection = () => {
     clipboard = structuredClone(selectedElements);
   };
   const paste = () => {
     if (clipboard.length === 0) return;
-    const copies = cloneElements(clipboard, 5);
+    const copies = independent(cloneElements(clipboard, 5));
     updateSlide((item) => ({ ...item, elements: [...item.elements, ...copies] }));
     setSelection(copies.map((element) => element.id));
     clipboard = structuredClone(copies);
   };
   const duplicateSelection = () => {
     if (selectedElements.length === 0) return;
-    const copies = cloneElements(selectedElements, 5);
+    const copies = independent(cloneElements(selectedElements, 5));
     updateSlide((item) => ({ ...item, elements: [...item.elements, ...copies] }));
     setSelection(copies.map((element) => element.id));
   };
   const nudge = (dx: number, dy: number) => {
     if (selection.length === 0) return;
-    updateElements(selection, (element) => ({ x: round(element.x + dx), y: round(element.y + dy) }));
+    updateElements(unlockedSelection(), (element) => ({ x: round(element.x + dx), y: round(element.y + dy) }));
   };
   const align = (alignment: Alignment) => {
     if (selection.length === 0) return;
@@ -733,6 +773,8 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
   /** Neue bzw. geöffnete Präsentation übernehmen (Rückfrage erledigt der Aufrufer). */
   const replaceSession = (next: SlidesSession) => {
     history.current = { past: [], future: [] };
+    setMaster(false);
+    masterRef.current = false;
     setEditingId(null);
     setSelection([]);
     sessionRef.current = next;
@@ -773,13 +815,58 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     }
   };
 
+  const presentPdf = async () => {
+    if (busy) return;
+    if (!isTauri) return notify(t("Kompilieren ist nur in der Desktop-App möglich."));
+    const start = sessionRef.current.deck.slides.slice(0, currentRef.current).filter((item) => !item.hidden).length;
+    setBusy(true);
+    setStatus(t("Kompiliere …"));
+    try {
+      const result = await api.slidesCompile(sessionRef.current.deck, allowOnline);
+      setStatus("");
+      setPdfShow({ pdfId: result.pdfId, pages: result.pages, start });
+    } catch (error) {
+      setStatus("");
+      notify(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exportHandout = async () => {
+    if (busy) return;
+    const choice = await dialogs.form({
+      title: t("Handzettel (PDF)"),
+      fields: [
+        { kind: "select", name: "perPage", label: t("Folien je Seite"), value: "4", options: ["1", "2", "4", "6"].map((value) => ({ value, label: value })) },
+        { kind: "checkbox", name: "notes", label: t("Notizseiten mit ausgeben"), value: false },
+      ],
+      submitLabel: t("Exportieren"),
+    });
+    if (!choice) return;
+    if (!isTauri) return notify(t("Speichern ist nur in der Desktop-App möglich."));
+    const path = await save({ defaultPath: `${baseName(sessionRef.current.path)}-handzettel.pdf`, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+    if (!path) return;
+    setBusy(true);
+    setStatus(t("Kompiliere …"));
+    try {
+      await api.slidesHandout(sessionRef.current.deck, Number(choice.perPage), Boolean(choice.notes), path, allowOnline);
+      setStatus(t("PDF gespeichert"));
+    } catch (error) {
+      setStatus("");
+      notify(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const fileActions: SlideFileActions = {
     save: saveDeck,
     exportPdf,
     exportLatex,
     confirmDiscard,
     replace: replaceSession,
-    updateMeta: (patch) => commit({ ...sessionRef.current.deck, ...patch }),
+    updateMeta: (patch) => store({ ...sessionRef.current.deck, ...patch }),
   };
   actionsRef.current = fileActions;
   useEffect(() => {
@@ -796,13 +883,12 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     const to = slideSize(aspect);
     const fx = to.w / from.w;
     const fy = to.h / from.h;
-    commit({
+    const scaled = (elements: SlideElement[]) => elements.map((element) => ({ ...element, x: round(element.x * fx), y: round(element.y * fy), w: round(element.w * fx), h: round(element.h * fy) }));
+    store({
       ...current,
       aspect,
-      slides: current.slides.map((item) => ({
-        ...item,
-        elements: item.elements.map((element) => ({ ...element, x: round(element.x * fx), y: round(element.y * fy), w: round(element.w * fx), h: round(element.h * fy) })),
-      })),
+      layouts: current.layouts.map((layout) => ({ ...layout, placeholders: scaled(layout.placeholders), fixed: scaled(layout.fixed) })),
+      slides: current.slides.map((item) => ({ ...item, elements: scaled(item.elements) })),
     });
   };
 
@@ -853,7 +939,7 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
       const drag = dragRef.current;
       if (!drag) return;
       const point = toSlide(event);
-      const current = sessionRef.current.deck;
+      const current = viewDeck();
       const activeSlide = current.slides[currentRef.current];
       switch (drag.kind) {
         case "move": {
@@ -861,7 +947,7 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
           const dy = point.y - drag.startY;
           if (!drag.moved && Math.hypot(dx, dy) * scaleRef.current < 3) return;
           if (!drag.recorded) {
-            history.current.past.push(current);
+            history.current.past.push(sessionRef.current.deck);
             history.current.future = [];
             drag.recorded = true;
           }
@@ -889,7 +975,7 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
           // Zug in Elementkoordinaten (gedrehte Elemente)
           const dx = rawDx * Math.cos(angle) + rawDy * Math.sin(angle);
           const dy = -rawDx * Math.sin(angle) + rawDy * Math.cos(angle);
-          const keepAspect = event.shiftKey || (start.kind === "image" && drag.handle.length === 2) || start.kind === "formula";
+          const keepAspect = event.shiftKey || ((start.kind === "image" || start.kind === "tikz") && drag.handle.length === 2) || start.kind === "formula";
           const box = resizeBox(start, drag.handle, dx, dy, { keepAspect, grid: start.rotation || event.altKey ? null : gridValue, min: 2 });
           // Gegenüberliegenden Punkt festhalten (bei Drehung um die Mitte)
           const anchor = (b: Box) => ({
@@ -951,7 +1037,7 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
           const inside = activeSlide.elements
             .filter((element) => element.x >= box.x && element.y >= box.y && element.x + element.w <= box.x + box.w && element.y + element.h <= box.y + box.h)
             .map((element) => element.id);
-          setSelection(drag.additive ? [...new Set([...drag.initial, ...inside])] : inside);
+          setSelection(withGroups(activeSlide.elements, drag.additive ? [...new Set([...drag.initial, ...inside])] : inside));
           break;
         }
         case "draw": {
@@ -1040,7 +1126,7 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     // preventDefault unten verhindert den Fokus – für Entf, Pfeiltasten usw. selbst setzen.
     canvasRef.current?.focus({ preventScroll: true });
     const handle = target.closest<HTMLElement>("[data-handle]");
-    if (handle && single) {
+    if (handle && single && !single.locked) {
       event.preventDefault();
       const kind = handle.dataset.handle ?? "";
       history.current.past.push(sessionRef.current.deck);
@@ -1062,11 +1148,13 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     if (id) {
       event.preventDefault();
       const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+      // Alt: nur das Element selbst, sonst die ganze Gruppe
+      const clicked = event.altKey ? [id] : withGroups(slide.elements, [id]);
       let next = selection;
-      if (additive) next = selection.includes(id) ? selection.filter((item) => item !== id) : [...selection, id];
-      else if (!selection.includes(id)) next = [id];
+      if (additive) next = selection.includes(id) ? selection.filter((item) => !clicked.includes(item)) : [...selection, ...clicked.filter((item) => !selection.includes(item))];
+      else if (event.altKey || !selection.includes(id)) next = clicked;
       setSelection(next);
-      const moving = slide.elements.filter((element) => next.includes(element.id));
+      const moving = slide.elements.filter((element) => next.includes(element.id) && !element.locked);
       if (moving.length === 0) return;
       beginDrag({
         kind: "move",
@@ -1095,7 +1183,8 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     if (element.kind === "formula") {
       setSelection([id]);
       requestAnimationFrame(() => formulaInputRef.current?.focus());
-    } else startEditing(id);
+    } else if (element.kind === "tikz" || element.kind === "table") void objects.edit(element);
+    else startEditing(id);
   };
 
   // ------------------------------------------------------------ Tastatur
@@ -1110,11 +1199,13 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
       case "file.exportPdf": void exportPdf(); return true;
       case "file.exportTex": void exportLatex(); return true;
       case "file.compile": void exportPdf(); return true;
-      case "slides.newSlide": addSlide("titleContent"); return true;
+      case "slides.newSlide": if (!masterRef.current) addSlide("titleContent"); return true;
       case "slides.textBox": setTool({ kind: "text" }); return true;
       case "slides.duplicate": duplicateSelection(); return true;
-      case "slides.present": setPresenting(currentRef.current); return true;
-      case "slides.grid": commit({ ...sessionRef.current.deck, grid: { ...sessionRef.current.deck.grid, show: !sessionRef.current.deck.grid.show } }, false); return true;
+      case "slides.group": group(); return true;
+      case "slides.ungroup": ungroup(); return true;
+      case "slides.present": if (!masterRef.current) setPresenting(currentRef.current); return true;
+      case "slides.grid": commit({ ...viewDeck(), grid: { ...viewDeck().grid, show: !viewDeck().grid.show } }, false); return true;
       case "edit.undo": undo(); return true;
       case "edit.redo": redo(); return true;
     }
@@ -1123,6 +1214,8 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
+    // Tasten in Dialogen und im Skizzen-Fenster gehören nicht der Folie
+    if (target.closest(".modal-backdrop, .sketch-pad")) return;
     const inField = Boolean(target.closest("input, textarea, select"));
     const inText = Boolean(editingId && target.closest(".ProseMirror"));
     const combo = comboFromEvent(event.nativeEvent);
@@ -1176,7 +1269,8 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
         break;
       case "Enter":
       case "F2":
-        if (single) startEditing(single.id);
+        if (single?.kind === "tikz" || single?.kind === "table") void objects.edit(single);
+        else if (single) startEditing(single.id);
         break;
       default:
         if (mod && event.key.toLowerCase() === "c") copySelection();
@@ -1223,7 +1317,7 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
       const p2 = { x: element.flipH ? 0 : element.w, y: element.flipV ? 0 : element.h };
       return (
         <div key={element.id} className="slide-selection line" style={style}>
-          {single && (
+          {single && !element.locked && (
             <>
               <span className="slide-handle endpoint" data-handle="start" style={{ left: p1.x * scale, top: p1.y * scale }} />
               <span className="slide-handle endpoint" data-handle="end" style={{ left: p2.x * scale, top: p2.y * scale }} />
@@ -1233,8 +1327,8 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
       );
     }
     return (
-      <div key={element.id} className={`slide-selection${editingId === element.id ? " editing" : ""}`} style={style}>
-        {single && editingId !== element.id && (
+      <div key={element.id} className={`slide-selection${editingId === element.id ? " editing" : ""}${element.locked ? " locked" : ""}`} style={style}>
+        {single && editingId !== element.id && !element.locked && (
           <>
             {HANDLES.map((handle) => (
               <span key={handle} className={`slide-handle ${handle}`} data-handle={handle} />
@@ -1302,8 +1396,8 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     <Menu label={t("Neue Folie")} icon={<Plus size={20} />} large>
       {(closeMenu) => (
         <>
-          {LAYOUTS.map((layout) => (
-            <MenuItem key={layout.id} label={t(layout.label)} icon={<LayoutTemplate size={16} />} onClick={() => { closeMenu(); addSlide(layout.id); }} />
+          {deck.layouts.map((layout) => (
+            <MenuItem key={layout.id} label={t(layout.name)} icon={<LayoutTemplate size={16} />} onClick={() => { closeMenu(); addSlide(layout.id); }} />
           ))}
         </>
       )}
@@ -1315,13 +1409,14 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     groups = (
       <>
         {historyGroup}
+        {!master && (
         <Group label={t("Folien")}>
           {newSlideMenu}
           <Menu label={t("Layout")} icon={<LayoutTemplate size={20} />} large>
             {(closeMenu) => (
               <>
-                {LAYOUTS.map((layout) => (
-                  <MenuItem key={layout.id} label={t(layout.label)} onClick={() => { closeMenu(); applyLayout(layout.id); }} />
+                {deck.layouts.map((layout) => (
+                  <MenuItem key={layout.id} label={t(layout.name)} onClick={() => { closeMenu(); applyLayout(layout); }} />
                 ))}
               </>
             )}
@@ -1331,6 +1426,7 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
             <ToolButton label={t("Folie löschen")} icon={<Trash2 size={16} />} onClick={() => deleteSlide()} />
           </div>
         </Group>
+        )}
         <Group label={t("Schriftart")}>
           <div className="ribbon-stack">
             <div className="ribbon-row">
@@ -1397,7 +1493,7 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
   } else if (tab === "insert") {
     groups = (
       <>
-        <Group label={t("Folien")}>{newSlideMenu}</Group>
+        {!master && <Group label={t("Folien")}>{newSlideMenu}</Group>}
         <Group label={t("Text")}>
           <ToolButton large label={t("Textfeld")} icon={<Type size={20} />} active={tool?.kind === "text"} onClick={() => setTool(tool?.kind === "text" ? null : { kind: "text" })} />
           <ToolButton large label={t("Formel")} icon={<Sigma size={20} />} onClick={insertFormula} />
@@ -1405,12 +1501,18 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
         <Group label={t("Illustrationen")}>
           <ToolButton large label={t("Bild")} icon={<ImagePlus size={20} />} onClick={() => void insertImage()} />
           {shapeMenu}
+          <ToolButton large label={t("Tabelle")} icon={<Table2 size={20} />} onClick={objects.insertTable} />
+          <ToolButton large label={t("Diagramm")} icon={<ChartColumn size={20} />} onClick={objects.insertChart} />
+          <ToolButton large label={t("Skizze")} icon={<PenTool size={20} />} onClick={objects.insertSketch} />
         </Group>
       </>
     );
   } else if (tab === "design") {
     groups = (
       <>
+        <Group label={t("Master")}>
+          <ToolButton large label={t("Folienmaster")} icon={<LayoutTemplate size={20} />} active={master} onClick={master ? closeMaster : openMaster} />
+        </Group>
         <Group label={t("Foliengröße")}>
           <ToolButton large label="16:9" icon={<span className="slide-aspect wide" />} active={deck.aspect === "16:9"} onClick={() => setAspect("16:9")} />
           <ToolButton large label="4:3" icon={<span className="slide-aspect" />} active={deck.aspect === "4:3"} onClick={() => setAspect("4:3")} />
@@ -1429,11 +1531,13 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
             </label>
           </div>
         </Group>
-        <Group label={t("Diese Folie")}>
-          <div className="slide-theme-fields">
-            <ColorField label={t("Folienhintergrund")} value={slide.background} noneLabel={t("Design")} onChange={(background) => updateSlide((item) => ({ ...item, background }))} />
-          </div>
-        </Group>
+        {!master && (
+          <Group label={t("Diese Folie")}>
+            <div className="slide-theme-fields">
+              <ColorField label={t("Folienhintergrund")} value={slide.background} noneLabel={t("Design")} onChange={(background) => updateSlide((item) => ({ ...item, background }))} />
+            </div>
+          </Group>
+        )}
       </>
     );
   } else if (tab === "arrange") {
@@ -1467,6 +1571,19 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
             </div>
           </div>
         </Group>
+        <Group label={t("Gruppe")}>
+          <div className="ribbon-stack">
+            <div className="ribbon-row">
+              <ToolButton label={t("Gruppieren")} icon={<GroupIcon size={16} />} disabled={selection.length < 2} onClick={group} />
+              <ToolButton label={t("Gruppierung aufheben")} icon={<UngroupIcon size={16} />} disabled={!selectedElements.some((element) => element.group)} onClick={ungroup} />
+              <ToolButton label={allLocked ? t("Sperre aufheben") : t("Position sperren")} icon={allLocked ? <LockOpen size={16} /> : <Lock size={16} />} active={allLocked} disabled={!selection.length} onClick={toggleLock} />
+            </div>
+            <div className="ribbon-row">
+              <ToolButton label={t("Gleiche Breite (wie zuerst gewählt)")} icon={<MoveHorizontal size={16} />} disabled={selection.length < 2} onClick={() => sameSize("w")} />
+              <ToolButton label={t("Gleiche Höhe (wie zuerst gewählt)")} icon={<MoveVertical size={16} />} disabled={selection.length < 2} onClick={() => sameSize("h")} />
+            </div>
+          </div>
+        </Group>
         <Group label={t("Raster")}>
           <ToolButton large label={t("Raster")} icon={<Grid3x3 size={20} />} active={deck.grid.show} onClick={() => commit({ ...deck, grid: { ...deck.grid, show: !deck.grid.show } }, false)} />
           <ToolButton large label={t("Am Raster ausrichten")} icon={<Magnet size={20} />} active={deck.grid.snap} onClick={() => commit({ ...deck, grid: { ...deck.grid, snap: !deck.grid.snap } }, false)} />
@@ -1490,9 +1607,11 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
   } else {
     groups = (
       <Group label={t("Bildschirmpräsentation")}>
-        <ToolButton large label={t("Von Beginn an")} icon={<Play size={20} />} onClick={() => setPresenting(0)} />
-        <ToolButton large label={t("Ab aktueller Folie")} icon={<Play size={20} />} onClick={() => setPresenting(index)} />
-        <ToolButton large label={slide.hidden ? t("Folie einblenden") : t("Folie ausblenden")} icon={slide.hidden ? <Eye size={20} /> : <EyeOff size={20} />} onClick={() => updateSlide((item) => ({ ...item, hidden: !item.hidden }))} />
+        <ToolButton large label={t("Handzettel (PDF)")} icon={<Printer size={20} />} disabled={master || busy} onClick={() => void exportHandout()} />
+        <ToolButton large label={t("Von Beginn an")} icon={<Play size={20} />} disabled={master} onClick={() => setPresenting(0)} />
+        <ToolButton large label={t("Ab aktueller Folie")} icon={<Play size={20} />} disabled={master} onClick={() => setPresenting(index)} />
+        <ToolButton large label={t("Als PDF vorführen")} icon={<FileText size={20} />} disabled={master || busy} title={t("Die Folien mit LaTeX setzen und das Ergebnis im Vollbild zeigen")} onClick={() => void presentPdf()} />
+        <ToolButton large disabled={master} label={slide.hidden ? t("Folie einblenden") : t("Folie ausblenden")} icon={slide.hidden ? <Eye size={20} /> : <EyeOff size={20} />} onClick={() => updateSlide((item) => ({ ...item, hidden: !item.hidden }))} />
       </Group>
     );
   }
@@ -1501,7 +1620,12 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
 
   const formatPanel = (
     <aside className="slide-format-panel" aria-label={t("Format")}>
-      {selectedElements.length === 0 ? (
+      {selectedElements.length === 0 && master ? (
+        <MasterPanel
+          layout={deck.layouts.find((item) => item.id === slide.layout)}
+          onChange={(patch) => commit({ ...deck, layouts: deck.layouts.map((item) => (item.id === slide.layout ? { ...item, ...patch } : item)) })}
+        />
+      ) : selectedElements.length === 0 ? (
         <>
           <h3>{t("Folie")} {index + 1}</h3>
           <ColorField label={t("Hintergrund")} value={slide.background} noneLabel={t("Design")} onChange={(background) => updateSlide((item) => ({ ...item, background }))} />
@@ -1513,13 +1637,19 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
         </>
       ) : single ? (
         <>
-          <h3>{t(single.kind === "text" ? "Textfeld" : single.kind === "shape" ? "Form" : single.kind === "image" ? "Bild" : "Formel")}</h3>
+          <h3>{t(KIND_NAMES[single.kind])}</h3>
+          {(single.kind === "tikz" || single.kind === "table") && (
+            <div className="button-row left">
+              <button type="button" className="small" onClick={() => void objects.edit(single)}>{t("Bearbeiten …")}</button>
+            </div>
+          )}
           <div className="slide-field-grid">
             <NumberField label="X" unit="mm" value={single.x} onChange={(x) => updateElements([single.id], { x })} />
             <NumberField label="Y" unit="mm" value={single.y} onChange={(y) => updateElements([single.id], { y })} />
             <NumberField label={t("Breite")} unit="mm" min={0} value={single.w} onChange={(w) => updateElements([single.id], { w })} />
             <NumberField label={t("Höhe")} unit="mm" min={0} value={single.h} onChange={(h) => updateElements([single.id], { h })} />
             <NumberField label={t("Drehung")} unit="°" step={1} min={-360} max={360} value={single.rotation} onChange={(rotation) => updateElements([single.id], { rotation })} />
+            <NumberField label={t("Erscheint ab Klick")} step={1} min={0} max={20} value={single.reveal ?? 0} onChange={(reveal) => updateElements([single.id], { reveal: Math.round(reveal) || undefined })} />
           </div>
           {single.kind === "formula" && (
             <>
@@ -1638,7 +1768,7 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
         <strong>{t("Folien")}</strong>
         <span className="slide-editor-file">{fileName}{session.dirty ? " •" : ""}</span>
         <span className="spacer" />
-        <button type="button" className="primary small" onClick={() => setPresenting(index)}>
+        <button type="button" className="primary small" disabled={master} onClick={() => setPresenting(index)}>
           <Play size={14} /> {t("Präsentieren")}
         </button>
         <button type="button" className="slide-back" onClick={() => void close()} title={t("Folien-Editor schließen – die Präsentation bleibt geöffnet")}>
@@ -1659,20 +1789,27 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
         <div className="ribbon-content">{groups}</div>
       </div>
 
+      {master && (
+        <div className="slide-master-bar" role="status">
+          <span>{t("Folienmaster – Änderungen gelten für alle Folien des jeweiligen Layouts. Platzhalter geben Lage und Format vor, alles andere erscheint auf jeder Folie.")}</span>
+          <button type="button" className="primary small" onClick={closeMaster}>{t("Master schließen")}</button>
+        </div>
+      )}
+
       <div className="slide-workspace">
         <ol className="slide-thumbnails" aria-label={t("Folien")}>
           {deck.slides.map((item, itemIndex) => (
             <li
               key={item.id}
               className={`slide-thumb${itemIndex === index ? " active" : ""}${item.hidden ? " hidden-slide" : ""}${dragSlide !== null && dragSlide !== itemIndex ? " drop-target" : ""}`}
-              draggable
+              draggable={!master}
               onDragStart={() => setDragSlide(itemIndex)}
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => onThumbDrop(event, itemIndex)}
               onDragEnd={() => setDragSlide(null)}
               onClick={() => goTo(itemIndex)}
               onKeyDown={(event) => {
-                if (event.key === "Delete") {
+                if (event.key === "Delete" && !master) {
                   event.stopPropagation();
                   deleteSlide(itemIndex);
                 }
@@ -1682,19 +1819,40 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
               aria-label={`${t("Folie")} ${itemIndex + 1}`}
             >
               <span className="slide-thumb-number">{itemIndex + 1}</span>
-              <div className="slide-thumb-frame">
-                <SlideView slide={item} deck={deck} scale={thumbScale} />
+              <div className="slide-thumb-column">
+                <div className="slide-thumb-frame">
+                  {item.frame ? (
+                    <div className="beamer-thumb" title={frameTitle(item.frame)}>
+                      <strong>{frameTitle(item.frame) || t("(ohne Titel)")}</strong>
+                      <code>{item.frame.split("\n").slice(1, 4).join(" ").replace(/\s+/g, " ").slice(0, 60)}</code>
+                    </div>
+                  ) : (
+                    <SlideView slide={item} deck={deck} scale={thumbScale} />
+                  )}
+                </div>
+                {master && <span className="slide-thumb-name">{t(deck.layouts.find((layout) => layout.id === item.layout)?.name ?? "")}</span>}
               </div>
               {item.hidden && <EyeOff size={12} className="slide-thumb-hidden" />}
             </li>
           ))}
+          {!master && (
           <li className="slide-thumb-add">
             <button type="button" onClick={() => addSlide("titleContent")}>
               <Plus size={14} /> {t("Neue Folie")}
             </button>
           </li>
+          )}
         </ol>
         <div className="slide-main">
+          {slide.frame !== undefined && deck.beamer ? (
+            <BeamerFrame
+              slide={slide}
+              deck={deck}
+              index={index}
+              onChange={(patch, record) => updateSlide((item) => ({ ...item, ...patch }), record)}
+              allowOnline={allowOnline}
+            />
+          ) : (
           <div className="slide-stage" ref={stageRef}>
             <div
               ref={canvasRef}
@@ -1737,6 +1895,8 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
               </div>
             </div>
           </div>
+          )}
+          {!master && slide.frame === undefined && (
           <label className="slide-notes">
             <span>{t("Notizen")}</span>
             <textarea
@@ -1748,8 +1908,9 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
               }}
             />
           </label>
+          )}
         </div>
-        {formatPanel}
+        {slide.frame === undefined && formatPanel}
       </div>
       <footer className="slide-statusbar">
         <span>{t("Folie")} {index + 1} {t("von")} {deck.slides.length}</span>
@@ -1766,13 +1927,21 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
           <option value="2">200 %</option>
         </select>
       </footer>
-      {presenting !== null && (
-        <Presenter
-          deck={deck}
-          start={deck.slides.slice(0, presenting).filter((item) => !item.hidden).length}
-          onClose={() => setPresenting(null)}
-        />
+      {presenting !== null && (() => {
+        const visible = deck.slides.filter((item) => !item.hidden);
+        const slideArea = slideSize(deck.aspect);
+        return (
+          <Presenter count={visible.length} start={deck.slides.slice(0, presenting).filter((item) => !item.hidden).length} onClose={() => setPresenting(null)}>
+            {(page, viewport) => <SlideView slide={visible[page]} deck={deck} scale={Math.min(viewport.w / slideArea.w, viewport.h / slideArea.h)} />}
+          </Presenter>
+        );
+      })()}
+      {pdfShow && (
+        <Presenter count={pdfShow.pages.length} start={pdfShow.start} onClose={() => setPdfShow(null)}>
+          {(page, viewport) => <PdfSlide pdfId={pdfShow.pdfId} page={page} size={pdfShow.pages[page]} viewport={viewport} />}
+        </Presenter>
       )}
+      {objects.view}
       <style>{`.slide-editor { --slide-font: ${FONT_STACK[deck.theme.font]}; }`}</style>
     </div>
   );

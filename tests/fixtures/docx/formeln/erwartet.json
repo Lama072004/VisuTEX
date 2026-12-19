@@ -1,0 +1,56 @@
+{
+  "doc": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "Die Energie ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "E=mc^2"
+            },
+            "type": "inlineMath"
+          },
+          {
+            "text": " ist bekannt.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "latex": "\\sum_{k=1}^n \\frac{1}{k^2}\\leq\\frac{\\pi^2}{6}",
+          "numbered": false
+        },
+        "type": "mathBlock"
+      },
+      {
+        "attrs": {
+          "latex": "A=\\begin{pmatrix}a & b \\\\ c & d\\end{pmatrix},\\sqrt{x}z",
+          "numbered": false
+        },
+        "type": "mathBlock"
+      },
+      {
+        "content": [
+          {
+            "text": "Text danach.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "images": [],
+  "settingsPatch": {
+    "paragraphStyle": "skip"
+  },
+  "warnings": [
+    "Formel-Bestandteil nicht erkannt (als Näherung übernommen)"
+  ]
+}

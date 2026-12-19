@@ -1,0 +1,18 @@
+{
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+    "capabilities": {
+      "tools": {
+        "listChanged": false
+      }
+    },
+    "instructions": "VisuTeX ist ein LaTeX-Editor. Beginne mit visutex_get_document (format=outline): Das Dokument besteht aus nummerierten Blöcken, und jedes ändernde Werkzeug braucht die zuletzt gelesene revision. Gezielte Änderungen am besten mit visutex_edit_latex (exakter, eindeutiger Ausschnitt). Jede Änderung ist für den Nutzer ein eigener Undo-Schritt (Strg+Z). Der Nutzer muss den Zugriff in VisuTeX freigeben („Erlauben“ oder „Nur lesen“). / VisuTeX is a LaTeX editor. Start with visutex_get_document (format=outline); the document is a list of numbered blocks and every editing tool needs the latest revision. Prefer visutex_edit_latex for targeted edits. Each change is one undo step for the user. The user must approve access in VisuTeX.",
+    "protocolVersion": "2025-06-18",
+    "serverInfo": {
+      "name": "visutex-mcp",
+      "title": "VisuTeX",
+      "version": "0.1.0"
+    }
+  }
+}

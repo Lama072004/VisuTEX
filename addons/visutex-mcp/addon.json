@@ -1,0 +1,27 @@
+{
+  "id": "visutex-mcp",
+  "name": "MCP-Dienst",
+  "version": "0.1.0",
+  "author": "VisuTeX",
+  "icon": "icons/mcp.svg",
+  "description": "Schnittstelle (Model Context Protocol), über die ein vom Nutzer selbst betriebenes Programm VisuTeX bedienen kann: Dokument lesen und gezielt ändern, kompilieren, Projektdateien lesen. Jede Verbindung muss in VisuTeX freigegeben werden; jede Änderung ist mit Strg+Z rückgängig. Kein Netzwerk – nur lokal für den eigenen Benutzer.",
+  "apiVersion": "1.0",
+  "run": {
+    "windows-x64": { "command": "bin/visutex-mcp-windows-x64.exe", "args": ["dienst"] },
+    "linux-x64": { "command": "bin/visutex-mcp-linux-x64", "args": ["dienst"] },
+    "linux-arm64": { "command": "bin/visutex-mcp-linux-arm64", "args": ["dienst"] },
+    "start": "onActivate"
+  },
+  "commands": [
+    { "id": "einrichten", "title": "MCP einrichten …", "group": "MCP", "icon": "icons/mcp.svg", "places": ["ribbon", "palette"], "mode": "any" },
+    { "id": "verbindungen", "title": "MCP-Verbindungen …", "group": "MCP", "icon": "icons/verbindungen.svg", "places": ["ribbon", "palette"], "mode": "any" },
+    { "id": "trennen", "title": "MCP: alle Verbindungen trennen", "group": "MCP", "places": ["palette"], "mode": "any" }
+  ],
+  "events": ["settingsChanged"],
+  "settings": [
+    { "key": "schreiben", "type": "boolean", "label": "Änderungen erlauben, wenn freigegeben", "default": true },
+    { "key": "kompilieren", "type": "boolean", "label": "Kompilieren erlauben", "default": true },
+    { "key": "projektdateienSchreiben", "type": "boolean", "label": "Projektdateien schreiben erlauben (nur zusammen mit „Änderungen erlauben“)", "default": false },
+    { "key": "fenster", "type": "choice", "label": "Mehrere Dokumentfenster: aktives Fenster nehmen oder Angabe verlangen", "choices": ["aktiv", "nachfragen"], "default": "aktiv" }
+  ]
+}

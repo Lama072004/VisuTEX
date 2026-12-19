@@ -4,6 +4,10 @@
 //! der eingebauten Tectonic-Engine (XeTeX), XeLaTeX, LuaLaTeX und pdfLaTeX in
 //! TeX Live, MiKTeX oder Overleaf.
 
+pub use super::changes_setup::{
+    author_definitions, changes_names, changes_package_line, changes_package_lines_for_custom,
+    defined_changes_authors, ChangesNames, CHANGES_COMMANDS,
+};
 use super::escape::escape_latex;
 use super::settings::{DocumentSettings, DEFAULT_FONT};
 use std::collections::BTreeSet;
@@ -20,6 +24,12 @@ pub struct Usage {
     pub landscape_sections: bool,
     pub float_here: bool,
     pub acronyms: bool,
+    /// Glossar (`glossaries`, ohne externes Werkzeug: `\makenoidxglossaries`)
+    pub glossary: bool,
+    /// Symbolverzeichnis (zweites Glossar `symbols`)
+    pub glossary_symbols: bool,
+    /// `\newglossaryentry`-Zeilen (mit `\makenoidxglossaries` nur in der Präambel erlaubt)
+    pub glossary_definitions: Vec<String>,
     pub citations: bool,
     pub bibliography: bool,
     pub font_helper: bool,
@@ -34,6 +44,8 @@ pub struct Usage {
     pub enumitem: bool,
     pub listings: bool,
     pub tcolorbox: bool,
+    /// Chemie (`\ce{…}`)
+    pub mhchem: bool,
     pub maketitle: bool,
     pub tabularx: bool,
     /// Tabellen über mehrere Seiten
@@ -47,6 +59,10 @@ pub struct Usage {
     pub line_spacing: bool,
     /// align/gather/multline (amsmath)
     pub ams: bool,
+    /// Änderungen nachverfolgen (Paket changes)
+    pub changes: bool,
+    /// Verwendete Autor-Kürzel der Änderungen (für `\definechangesauthor`)
+    pub changes_authors: BTreeSet<String>,
 }
 
 /// Merkt sich pro Schrift einmalig, ob sie existiert (`\IfFontExistsTF` durchsucht
@@ -366,6 +382,23 @@ pub fn engine_font_lines(settings: &DocumentSettings, usage: &Usage) -> Vec<Stri
     lines
 }
 
+/// Titel des Symbolverzeichnisses in der Dokumentsprache.
+pub fn symbols_title(language: &str) -> &'static str {
+    match language {
+        "ngerman" | "german" | "naustrian" | "nswissgerman" => "Symbolverzeichnis",
+        "french" => "Liste des symboles",
+        "spanish" => "Lista de símbolos",
+        "italian" => "Elenco dei simboli",
+        "dutch" => "Lijst van symbolen",
+        "polish" => "Spis symboli",
+        "portuguese" | "brazilian" => "Lista de símbolos",
+        _ => "List of Symbols",
+    }
+}
+
+/// Ab diesem Rand (mm) passen Kopf-/Fußzeile in den Seitenrand; darunter gehören sie zum Satzspiegel.
+const HEADER_FOOTER_MIN_MARGIN_MM: f64 = 22.0;
+
 fn generate_rest(
     settings: &DocumentSettings,
     usage: &Usage,
@@ -388,6 +421,14 @@ fn generate_rest(
     }
     if settings.header_footer.enabled {
         geometry.push("headheight=15pt".into());
+        // Schmale Ränder (z. B. „Schmal“, 12,7 mm) lassen Kopf- und Fußzeile sonst am Seitenrand abgeschnitten
+        // bzw. ganz außerhalb der Seite (Seitenzahl verschwindet): dann zählen sie zum Satzspiegel.
+        if settings.margins.top < HEADER_FOOTER_MIN_MARGIN_MM {
+            geometry.push("includehead".into());
+        }
+        if settings.margins.bottom < HEADER_FOOTER_MIN_MARGIN_MM {
+            geometry.push("includefoot".into());
+        }
     }
     lines.push(format!("\\usepackage[{}]{{geometry}}", geometry.join(",")));
     lines.push("\\usepackage{amsmath,amssymb}".into());
@@ -426,6 +467,9 @@ fn generate_rest(
     if usage.siunitx {
         lines.push("\\usepackage{siunitx}".into());
         lines.push(super::languages::siunitx_setup(&settings.language));
+    }
+    if usage.mhchem {
+        lines.push("\\usepackage[version=4]{mhchem}".into());
     }
     if usage.enumitem {
         lines.push("\\usepackage{enumitem}".into());
@@ -549,6 +593,12 @@ fn generate_rest(
         lines.push(format!("\\fancypagestyle{{plain}}{{\\fancyhf{{}}{plain_foot}\\renewcommand{{\\headrulewidth}}{{0pt}}}}"));
     }
 
+    if usage.changes {
+        // Nach xcolor/ulem (oben geladen), vor hyperref.
+        lines.push(changes_package_line(settings, false));
+        lines.extend(author_definitions(settings, usage, &BTreeSet::new(), false));
+    }
+
     for line in addon_preamble {
         let trimmed = line.trim_end();
         if !trimmed.trim().is_empty() {
@@ -557,6 +607,18 @@ fn generate_rest(
     }
 
     lines.push("\\usepackage[hidelinks,linktocpage=true]{hyperref}".into());
+    if usage.glossary {
+        lines.push("\\usepackage[toc,nonumberlist]{glossaries}".into());
+        if usage.glossary_symbols {
+            // mit `\makenoidxglossaries` müssen weitere Glossare davor stehen
+            lines.push(format!(
+                "\\newglossary*{{symbols}}{{{}}}",
+                symbols_title(&settings.language)
+            ));
+        }
+        lines.push("\\makenoidxglossaries".into());
+        lines.extend(usage.glossary_definitions.iter().cloned());
+    }
     let metadata = &settings.metadata;
     let mut pdf_info: Vec<String> = Vec::new();
     for (key, value) in [
@@ -682,6 +744,7 @@ pub fn required_packages(usage: &Usage) -> Vec<&'static str> {
         (usage.enumitem, "enumitem"),
         (usage.listings, "listings"),
         (usage.tcolorbox, "tcolorbox"),
+        (usage.mhchem, "mhchem"),
     ] {
         if used {
             required.push(package);
@@ -702,6 +765,9 @@ pub fn required_packages(usage: &Usage) -> Vec<&'static str> {
     if usage.acronyms {
         required.push("acronym");
     }
+    if usage.glossary {
+        required.push("glossaries");
+    }
     if usage.tikz {
         required.push("tikz");
     }
@@ -713,6 +779,9 @@ pub fn required_packages(usage: &Usage) -> Vec<&'static str> {
     }
     if usage.natbib {
         required.push("natbib");
+    }
+    if usage.changes {
+        required.push("changes");
     }
     required
 }
@@ -742,6 +811,27 @@ pub fn missing_packages(preamble: &str, usage: &Usage) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn narrow_margins_keep_header_and_footer_on_the_page() {
+        let mut settings = DocumentSettings::default();
+        settings.header_footer.enabled = true;
+        // normale Ränder: wie bisher
+        let normal = generate(&settings, &Usage::default(), &[]);
+        assert!(normal.contains("headheight=15pt"));
+        assert!(!normal.contains("includehead") && !normal.contains("includefoot"));
+        // „Schmal“ (12,7 mm): Kopf- und Fußzeile gehören zum Satzspiegel
+        settings.margins.top = 12.7;
+        settings.margins.bottom = 12.7;
+        let narrow = generate(&settings, &Usage::default(), &[]);
+        assert!(
+            narrow.contains("includehead") && narrow.contains("includefoot"),
+            "{narrow}"
+        );
+        // ohne Kopf-/Fußzeile ändert sich nichts
+        settings.header_footer.enabled = false;
+        assert!(!generate(&settings, &Usage::default(), &[]).contains("includehead"));
+    }
 
     #[test]
     fn header_placeholders_are_converted_and_text_is_escaped() {

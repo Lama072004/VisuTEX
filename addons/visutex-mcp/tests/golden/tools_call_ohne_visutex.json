@@ -1,0 +1,18 @@
+{
+  "id": 2,
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "Fehler (VisuTeXNotRunning): VisuTeX läuft nicht oder das Add-on „MCP-Dienst“ ist nicht aktiviert. Bitte VisuTeX starten und das Add-on in der Add-on-Verwaltung einschalten. / VisuTeX is not running or the add-on “MCP-Dienst” is not enabled. Please start VisuTeX and enable the add-on in the add-on manager.",
+        "type": "text"
+      }
+    ],
+    "isError": true,
+    "structuredContent": {
+      "error": {
+        "code": "VisuTeXNotRunning"
+      }
+    }
+  }
+}

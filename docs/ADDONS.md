@@ -3,6 +3,32 @@
 Diese Anleitung richtet sich an alle, die VisuTeX erweitern möchten – mit eigenen LaTeX-Paketen, Bausteinen,
 Menüband-Schaltflächen und Dokumentvorlagen, etwa für ein Fachgebiet, eine Hochschule oder ein Unternehmen.
 
+## Wegweiser: welches Add-on, welche Anleitung?
+
+Es gibt zwei Arten von Add-ons, die zusammen in derselben Verwaltung (*Datei → Add-ons*) auftauchen und in derselben
+Datei `.vtxaddon` verteilt werden:
+
+| Ich möchte … | Art | Anleitung |
+|---|---|---|
+| Präambelzeilen, LaTeX-Pakete (`.sty`, `.cls`), Bausteine, Menüband-Schaltflächen, Vorlagen und Symbole mitliefern – **ohne zu programmieren** | **deklarativ** (kein Code) | **diese Datei** |
+| eigene Befehle, die das Dokument lesen oder ändern, Dialoge zeigen, Dateien im Projektordner bearbeiten, auf Speichern/Kompilieren reagieren – **mit Programmcode** (Python, Node.js, Rust, …) | **mit Code** | [ADDONS-ENTWICKLUNG.md](ADDONS-ENTWICKLUNG.md) (Leitfaden), [ADDONS-PROTOKOLL.md](ADDONS-PROTOKOLL.md) (Referenz), [`addon-beispiel/sdk`](addon-beispiel/sdk/README.md) und die Beispiele [`python-wortzaehler`](addon-beispiel/python-wortzaehler/README.md), [`node-abkuerzungen`](addon-beispiel/node-abkuerzungen/README.md), [`rust-hallo`](addon-beispiel/rust-hallo/README.md) |
+
+Beide Arten lassen sich in einem Add-on **kombinieren**: Ein Code-Add-on ist ein deklaratives Add-on mit zusätzlichem
+Eintrag `run` in der `addon.json`. Die Felder für Bausteine, TeX-Dateien, Präambel, Vorlagen und Symbole gelten
+unverändert; die Code-Felder (`apiVersion`, `run`, `requires`, `commands`, `events`, `settings`) stehen in
+[ADDONS-ENTWICKLUNG.md](ADDONS-ENTWICKLUNG.md#5-manifest-referenz-code-teil).
+
+**Wichtig für die Sicherheit:** Deklarative Add-ons führen keinen Programmcode aus; **Add-ons mit Code laufen mit den
+Rechten des Nutzers** und sind deshalb nach der Installation ausgeschaltet, bis man sie ausdrücklich einschaltet
+([Sicherheit](#sicherheit)).
+
+> **MCP-Add-on.** Das Code-Add-on **MCP-Dienst** (`addons/visutex-mcp`) macht VisuTeX für ein vom Nutzer
+> selbst betriebenes Programm über das Model Context Protocol ansprechbar (VisuTeX hat keine KI-Funktionen; es ist nur
+> die Schnittstelle, nach der Installation ausgeschaltet). Einrichtung, Freigabe, Werkzeugliste, Sicherheit und
+> Fehlersuche: [BEDIENUNG.md](BEDIENUNG.md#mcp-add-on-schnittstelle-für-eigene-programme); Aufbau im Repository:
+> [ARCHITEKTUR.md](ARCHITEKTUR.md#add-ons). Es ist zugleich ein Beispiel für ein Add-on mit Code in Rust
+> (Mini-SDK `addons/sdk-rust/visutex-addon`). Bauen und Packen: `node scripts/build-addon-mcp.mjs`.
+
 Add-ons funktionieren wie Add-ins bei Office: Ein Add-on ist **eine Datei** mit eigenem Dateityp **`.vtxaddon`**.
 Ein Doppelklick darauf startet VisuTeX, zeigt, was das Add-on mitbringt, und installiert es nach einer Bestätigung.
 Danach erscheinen seine Schaltflächen im Menüband, seine Vorlagen unter *Datei → Neu*, und seine LaTeX-Pakete stehen
@@ -15,6 +41,8 @@ Am schnellsten kopiert man diesen Ordner und passt ihn an.
 
 ## Inhalt
 
+Vorab: [Wegweiser – deklarativ oder mit Code?](#wegweiser-welches-add-on-welche-anleitung)
+
 1. [Überblick](#überblick)
 2. [Der Dateityp `.vtxaddon`](#der-dateityp-vtxaddon)
 3. [Schritt für Schritt: das erste eigene Add-on](#schritt-für-schritt-das-erste-eigene-add-on)
@@ -26,22 +54,25 @@ Am schnellsten kopiert man diesen Ordner und passt ihn an.
 9. [Symbole als SVG](#symbole-als-svg)
 10. [TeX-Dateien](#tex-dateien)
 11. [Präambelzeilen](#präambelzeilen)
-12. [Vorlagen](#vorlagen)
-13. [Installieren – so erleben es die Nutzer](#installieren--so-erleben-es-die-nutzer)
-14. [So verarbeitet VisuTeX Add-ons](#so-verarbeitet-visutex-add-ons)
-15. [Sicherheit](#sicherheit)
-16. [Weitergeben, veröffentlichen, aktualisieren](#weitergeben-veröffentlichen-aktualisieren)
-17. [Fehlermeldungen](#fehlermeldungen)
-18. [Checkliste vor dem Veröffentlichen](#checkliste-vor-dem-veröffentlichen)
-19. [Für Entwickler von VisuTeX: wo was im Code steht](#für-entwickler-von-visutex-wo-was-im-code-steht)
+12. [Befehlsbeschreibungen (`latexCommands`)](#befehlsbeschreibungen-latexcommands)
+13. [Vorlagen](#vorlagen)
+14. [Installieren – so erleben es die Nutzer](#installieren--so-erleben-es-die-nutzer)
+15. [So verarbeitet VisuTeX Add-ons](#so-verarbeitet-visutex-add-ons)
+16. [Sicherheit](#sicherheit)
+17. [Weitergeben, veröffentlichen, aktualisieren](#weitergeben-veröffentlichen-aktualisieren)
+18. [Fehlermeldungen](#fehlermeldungen)
+19. [Checkliste vor dem Veröffentlichen](#checkliste-vor-dem-veröffentlichen)
+20. [Für Entwickler von VisuTeX: wo was im Code steht](#für-entwickler-von-visutex-wo-was-im-code-steht)
 
 ---
 
 ## Überblick
 
-Add-ons sind **deklarativ**: Sie bestehen aus einer Beschreibung (`addon.json`) und Dateien. Sie enthalten **keinen
-ausführbaren Code** – kein JavaScript, keine Programme, keine Skripte. Ein Add-on kann die App daher nicht verändern,
-nichts aus dem Internet laden und nicht auf Dateien außerhalb seines Ordners zugreifen.
+Die folgende Anleitung beschreibt **deklarative Add-ons**: Sie bestehen aus einer Beschreibung (`addon.json`) und
+Dateien und enthalten **keinen ausführbaren Code** – kein JavaScript, keine Programme, keine Skripte. Ein solches Add-on
+kann die App daher nicht verändern, nichts aus dem Internet laden und nicht auf Dateien außerhalb seines Ordners
+zugreifen. (Add-ons **mit** Code sind eine eigene Art: siehe den Wegweiser oben und
+[ADDONS-ENTWICKLUNG.md](ADDONS-ENTWICKLUNG.md).)
 
 | Ein Add-on kann …                                                          | Feld in `addon.json`    |
 |----------------------------------------------------------------------------|-------------------------|
@@ -52,8 +83,9 @@ nichts aus dem Internet laden und nicht auf Dateien außerhalb seines Ordners zu
 | Dokumentvorlagen unter *Datei → Neu* bereitstellen                         | `templates`             |
 | eigene Symbole (SVG) für das Add-on und seine Schaltflächen mitbringen     | `icon`, `ribbon[].icon` |
 
-Nicht möglich (bewusst): eigene Dialoge oder Programmlogik, Menüs außerhalb des Reiters **Add-ons**, Änderungen an der
-Oberfläche, Shell-Befehle aus TeX heraus (`\write18`), Netzwerkzugriffe.
+Nicht möglich (bewusst) ohne Code: eigene Dialoge oder Programmlogik, Menüs außerhalb des Reiters **Add-ons**,
+Änderungen an der Oberfläche, Shell-Befehle aus TeX heraus (`\write18`), Netzwerkzugriffe. Eigene Dialoge, Programmlogik und
+Dokumentänderungen bieten die Add-ons mit Code ([ADDONS-ENTWICKLUNG.md](ADDONS-ENTWICKLUNG.md)).
 
 Wo Nutzer Add-ons finden:
 
@@ -276,6 +308,7 @@ Vollständiges Beispiel (aus `docs/addon-beispiel/hinweisboxen`):
 | `snippets`    | Liste  | –       | Bausteine (siehe [Bausteine](#bausteine-snippets)). |
 | `ribbon`      | Liste  | –       | Menüband-Schaltflächen (siehe [Menüband-Einträge](#menüband-einträge)). |
 | `templates`   | Liste  | –       | Vorlagen (siehe [Vorlagen](#vorlagen)). |
+| `latexCommands` | Liste | –      | Beschreibung eigener LaTeX-Befehle und Umgebungen für Formulare (siehe [Befehlsbeschreibungen](#befehlsbeschreibungen-latexcommands)). |
 
 Zeilenumbrüche in Text-Feldern werden durch Leerzeichen ersetzt, zu lange Texte gekürzt, unbekannte Felder ignoriert.
 Fehler in Pfaden, IDs, Präambel oder Verweisen führen dagegen **zur Ablehnung** des ganzen Add-ons, damit sie beim
@@ -409,6 +442,62 @@ Hinweise:
 
 ---
 
+## Befehlsbeschreibungen (`latexCommands`)
+
+Liefert ein Add-on eigene Befehle oder Umgebungen (z. B. über `texFiles` oder `preamble`), kann es mit
+`latexCommands` beschreiben, **welche Argumente** sie haben. VisuTeX zeigt diese Befehle dann im Menüband unter
+*Dokumentbefehle → Eigene Befehle* zum Einfügen an und bietet beim Doppelklick auf einen solchen Befehl im Dokument ein
+Formular mit beschrifteten Feldern statt rohem Code. Die Beschreibung ist **reine Daten** – sie führt keinen Code aus
+und verändert nur das Argument, das man im Formular ändert (der übrige Code bleibt zeichengenau erhalten).
+
+Beschreibungen eines eingeschalteten Add-ons haben Vorrang vor dem, was VisuTeX aus der Präambel des Dokuments
+ableitet, und vor dem eingebauten Befehlskatalog.
+
+```json
+"latexCommands": [
+  { "name": "hinweis", "label": "Hinweisbox", "args": [
+    { "kind": "optional", "label": "Art", "field": "choice", "choices": ["Tipp", "Warnung"] },
+    { "kind": "mandatory", "label": "Text" }
+  ] },
+  { "name": "kasten", "kind": "environment", "args": [
+    { "kind": "mandatory", "label": "Überschrift" }
+  ] },
+  { "name": "punkt", "args": [
+    { "kind": "delimited", "open": "(", "close": ")", "optional": true, "label": "Koordinaten" }
+  ] }
+]
+```
+
+| Feld    | Regeln |
+|---------|--------|
+| `name`  | Befehl ohne `\` (ein führender `\` wird entfernt): nur Buchstaben `A–Z`/`a–z`, **kein `@`** (interne Befehle). Umgebung: Buchstaben, Ziffern, `*`, `-`. Höchstens 40 Zeichen, nicht doppelt |
+| `kind`  | `command` (Vorgabe) oder `environment` |
+| `label` | Anzeigename, höchstens 80 Zeichen (Steuerzeichen werden entfernt) |
+| `group` | Gruppenname, höchstens 80 Zeichen (leer → Name des Add-ons) |
+| `args`  | höchstens 9 Argumente in Aufrufreihenfolge |
+
+Felder eines Arguments:
+
+| Feld      | Regeln |
+|-----------|--------|
+| `kind`    | `mandatory` (`{…}`), `optional` (`[…]`), `star` (`*`), `token` (einzelnes Zeichen, in `open`), `delimited` (frei begrenzt, Begrenzer in `open`/`close`). `verbatim`/`body` sind nicht erlaubt |
+| `optional`| nur bei `delimited` von Bedeutung (`true` wie `d()`, `false` wie `r()`); `optional`/`star`/`token` sind immer optional, `mandatory` nie |
+| `label`   | Beschriftung im Formular, höchstens 80 Zeichen (leer → „Argument 1“ usw.) |
+| `field`   | Feldart: `text` (Vorgabe), `latex`, `number`, `length`, `color`, `label`, `cite`, `file`, `choice` |
+| `default` | Vorgabewert beim Einfügen |
+| `choices` | Auswahlwerte für `choice`, höchstens 50 |
+| `open`/`close` | je **ein** ASCII-Zeichen, kein `\`; bei `delimited` zwei verschiedene Zeichen |
+
+`default` und `choices` dürfen höchstens 200 Zeichen lang sein, **kein** `\`, `%`, `#` oder Zeilenumbruch enthalten und
+müssen ausgeglichene geschweifte Klammern haben – über diese Werte kann kein LaTeX-Code ins Dokument gelangen. Höchstens
+50 Beschreibungen je Add-on. Verstöße führen zur Ablehnung des Add-ons mit einer Meldung, die mit `latexCommands:`
+beginnt.
+
+Hinweis: Die Liste der Befehle im Menüband wird beim Ein- oder Ausschalten eines Add-ons erst bei der nächsten
+Präambeländerung bzw. nach einem Neustart aktualisiert.
+
+---
+
 ## Vorlagen
 
 Vorlagen sind VisuTeX-Projektdateien (`.visutex`). Aktive Add-ons zeigen sie unter *Datei → Neu* als
@@ -448,7 +537,10 @@ Die Sicherheitsabfrage prüft das Add-on vollständig, **bevor** etwas installie
 - den Hinweis, Add-ons nur aus vertrauenswürdigen Quellen zu installieren.
 
 Ist die Datei fehlerhaft, nennt die Abfrage die Ursache und bietet keine Installation an. Nach **Installieren**
-(bzw. **Ersetzen**) ist das Add-on sofort aktiv. Ist VisuTeX schon in einem anderen Fenster geöffnet, übernimmt es die
+(bzw. **Ersetzen**) ist ein deklaratives Add-on sofort aktiv. **Add-ons mit Code** zeigen zusätzlich einen roten
+Warnblock, die Liste dessen, was ausgeführt wird (Startbefehl je Plattform, Dateien mit Ausführungsrecht, Befehle,
+Ereignisse), und verlangen ein Häkchen („Ich verstehe das und vertraue dem Autor“); sie sind danach **ausgeschaltet**, bis
+der Schalter **Code aktiv** in der Verwaltung gesetzt wird. Ist VisuTeX schon in einem anderen Fenster geöffnet, übernimmt es die
 neuen Schaltflächen, sobald man in dieses Fenster wechselt.
 
 ---
@@ -460,7 +552,9 @@ neuen Schaltflächen, sobald man in dieses Fenster wechselt.
 | Was | Wo |
 |-----|----|
 | installierte und selbst erstellte Add-ons | Windows: `%APPDATA%\com.mathias-lampert.visutex\addons\<id>\` · Linux: `~/.local/share/com.mathias-lampert.visutex/addons/<id>/` (*Datei → Add-ons → Add-on-Ordner öffnen*) |
-| Ein/Aus-Zustand | `addons-state.json` im selben Ordner |
+| Ein/Aus-Zustand | `addons-state.json` im selben Ordner (für Code-Add-ons zusätzlich „Code aktiv“ und Entwicklermodus) |
+| Daten und Einstellungen eines Code-Add-ons | Ordner `addons-data/<id>/` neben dem Add-on-Ordner (*Daten-Ordner öffnen* in der Verwaltung); darin `settings.json` |
+| Protokoll eines Code-Add-ons | Log-Ordner der App, `addons/<id>.log` (*Protokoll anzeigen → Ordner öffnen*); im Entwicklermodus zusätzlich `<id>.trace.jsonl` |
 | mitgelieferte Add-ons | im Programm eingebettet, beim Start in den Cache-Ordner entpackt (nur lesbar) |
 | Dateitypen | Windows: `HKCU\Software\Classes\.vtxaddon` (bzw. vom Installer), Linux: `/usr/share/mime/packages/visutex.xml` bzw. `~/.local/share/mime/packages/visutex.xml` |
 
@@ -474,7 +568,7 @@ neuen Schaltflächen, sobald man in dieses Fenster wechselt.
 
 ### Aktivieren, Vorrang, Bearbeiten
 
-- Installierte Add-ons sind sofort **aktiv**; mitgelieferte Add-ons (z. B. *Elektrotechnik*) sind anfangs **aus** und
+- Installierte deklarative Add-ons sind sofort **aktiv** (Add-ons mit Code erst nach „Code aktiv“); mitgelieferte Add-ons (z. B. *Elektrotechnik*) sind anfangs **aus** und
   werden per Schalter eingeschaltet.
 - Ein installiertes Add-on mit **derselben ID** wie ein mitgeliefertes hat Vorrang. So lässt sich ein mitgeliefertes
   Add-on anpassen: exportieren, ändern, installieren.
@@ -499,13 +593,29 @@ installiert sein – oder man gibt den `.tex`-Export weiter, der die TeX-Dateien
 
 ## Sicherheit
 
-- Add-ons enthalten keinen Programmcode; VisuTeX führt aus einem Add-on nichts aus.
+**Deklarative Add-ons (ohne `run`)**
+- Sie enthalten keinen Programmcode; VisuTeX führt aus einem solchen Add-on nichts aus.
 - Vor jeder Installation steht die Sicherheitsabfrage mit dem vollständigen Inhalt (inkl. Präambelzeilen).
 - Pfade werden auf den Add-on-Ordner beschränkt, Paket- und Symbolgröße begrenzt, SVG-Symbole auf aktive Inhalte und
   externe Verweise geprüft und nur als Bild angezeigt.
 - Die TeX-Engine läuft ohne Shell-Escape; `\write18` und `\openout` sind in Präambelzeilen zusätzlich verboten.
 - TeX-Dateien sind trotzdem Programme für die TeX-Engine: Add-ons nur aus vertrauenswürdigen Quellen installieren –
   und als Ersteller nur Dateien mitliefern, die man selbst geprüft hat.
+
+**Add-ons mit Code (mit `run`) – ehrlich gesagt**
+- Ein Code-Add-on ist ein **eigenes Programm** und läuft mit **allen Rechten des Nutzers**: Es kann Dateien lesen und
+  schreiben, andere Programme starten und das Netzwerk benutzen. VisuTeX hat dafür **keinen Sandkasten** und kein
+  Rechtesystem; die Host-API ist lediglich so gebaut, dass sie selbst nichts Gefährliches anbietet (Pfade nur im
+  Projektordner, kein Löschen, kein Shell-Escape, keine Installation anderer Add-ons).
+- Deshalb gilt: Code-Add-ons **nur aus Quellen installieren, denen man vertraut** – am besten mit offenem Quelltext.
+- Nach der Installation ist ein Code-Add-on **ausgeschaltet**. Die Installationsabfrage zeigt einen roten Warnblock, den
+  Startbefehl je Plattform, Dateien mit Ausführungsrecht, Befehle und Ereignisse und verlangt ein Häkchen
+  („Ich verstehe das und vertraue dem Autor“). Erst der Schalter **Code aktiv** in der Verwaltung startet den Code.
+- Der Prozess bekommt nur eine feste Auswahl von Umgebungsvariablen (keine Geheimnisse der Sitzung), wird ohne Shell gestartet und
+  samt allen Kindprozessen beendet, wenn man das Add-on ausschaltet oder VisuTeX beendet.
+- Dialoge von Code-Add-ons zeigen immer den Namen und das Symbol des Add-ons und nur Text; sie lassen sich nicht als
+  Dialog von VisuTeX tarnen.
+- Pflichten und Hinweise für Autoren: [ADDONS-ENTWICKLUNG.md](ADDONS-ENTWICKLUNG.md#2-verantwortung-und-sicherheit).
 
 ---
 
@@ -577,7 +687,10 @@ Wer das Add-on-System selbst erweitert (neue Felder, neue Bausteinarten), findet
 
 | Datei | Aufgabe |
 |-------|---------|
-| `src-tauri/src/core/addon.rs` | Manifest (`AddonManifest`), alle Grenzen und Prüfungen, SVG-Prüfung (`check_svg_icon`) |
+| `src-tauri/src/core/addon.rs` | Manifest (`AddonManifest`), alle Grenzen und Prüfungen, SVG-Prüfung (`check_svg_icon`), Code-Felder (`run`, `commands`, `events`, `settings`, `API_VERSION`) |
+| `src-tauri/src/core/addon_protocol.rs`, `core/addon_api.rs` | Protokoll der Code-Add-ons (NDJSON, Fehlercodes, Methodentabelle `METHODS`), Blockliste, Fragment-Import, Suche, Pfadprüfung – siehe [ADDONS-PROTOKOLL.md](ADDONS-PROTOKOLL.md) |
+| `src-tauri/src/addon_runtime/` | Laufzeit der Code-Add-ons: Prozessführung, Aufsicht, Fenster-Brücke, Host-API, Projektdateien, Einstellungen, Protokolldatei – siehe [ARCHITEKTUR.md](ARCHITEKTUR.md#add-on-laufzeit-add-ons-mit-code) |
+| `src/addons/` | Fenster-Seite der Host-API (`hostBridge.ts`, `useAddonHost.ts`), Dialoge, Statuszeile, Befehle in Menüband und Befehlspalette, Prozessanzeige der Verwaltung |
 | `src-tauri/src/addons.rs` | Installieren (Datei/ZIP/Ordner), Vorschau ohne Installation (`inspect`), Ein/Aus, Export als `.vtxaddon`, Problemliste, Präambel/Suchpfade für Kompilieren und Export |
 | `src-tauri/src/launch.rs` | per Doppelklick übergebene Dateien (`startup_files`) |
 | `src-tauri/src/setup.rs`, `src-tauri/tauri.conf.json` (`fileAssociations`), `packaging/linux/visutex-mime.xml` | Dateitypen `.vtxaddon`, `.visutex`, `.vtxslides` (Windows-Registrierung, MIME-Typen, Pakete) |

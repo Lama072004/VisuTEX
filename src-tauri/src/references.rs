@@ -130,3 +130,42 @@ mod tests {
         assert!(lookup("10.9999/gibt-es-nicht-4711", &[]).is_err());
     }
 }
+
+/// Zuletzt gelesene Literaturdatei: beim Tippen nicht bei jedem Zeichen neu lesen.
+#[derive(Default)]
+pub struct BibCache(std::sync::Mutex<Option<CachedBib>>);
+
+struct CachedBib {
+    path: std::path::PathBuf,
+    stamp: (u64, Option<std::time::SystemTime>),
+    entries: std::sync::Arc<Vec<crate::core::bibtex::BibEntry>>,
+}
+
+impl BibCache {
+    /// Einträge der Datei (fehlt sie: leer).
+    pub fn entries(
+        &self,
+        path: &std::path::Path,
+    ) -> std::sync::Arc<Vec<crate::core::bibtex::BibEntry>> {
+        let stamp = std::fs::metadata(path)
+            .map(|data| (data.len(), data.modified().ok()))
+            .unwrap_or((0, None));
+        let mut last = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(cached) = last.as_ref() {
+            if cached.path == path && cached.stamp == stamp {
+                return cached.entries.clone();
+            }
+        }
+        let text = crate::files::read_text(path).unwrap_or_default();
+        let entries = std::sync::Arc::new(crate::core::bibtex::parse(&text));
+        *last = Some(CachedBib {
+            path: path.to_path_buf(),
+            stamp,
+            entries: entries.clone(),
+        });
+        entries
+    }
+}

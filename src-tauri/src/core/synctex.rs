@@ -15,6 +15,8 @@ use std::collections::HashMap;
 
 /// sp → bp
 const SP_TO_BP: f64 = 72.0 / 72.27 / 65536.0;
+/// Höchste Seitennummer, die angenommen wird (beschädigte/fremde `.synctex`-Dateien).
+const MAX_PAGES: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Record {
@@ -107,7 +109,9 @@ pub fn parse(text: &str) -> SyncTex {
         match kind {
             b'{' => {
                 let number: usize = line[1..].trim().parse().unwrap_or(0);
-                if number >= 1 {
+                // Review N10: Seitennummer begrenzen (`{999999999999` würde riesig vorbelegen)
+                page = None;
+                if (1..=MAX_PAGES).contains(&number) {
                     if result.pages.len() < number {
                         result.pages.resize(number, Vec::new());
                     }
@@ -316,5 +320,15 @@ Postamble:
         assert_eq!(sync.pdf_for_line(21).unwrap().page, 1);
         // hinter der letzten Zeile → letzte Zeile
         assert_eq!(sync.pdf_for_line(999).unwrap().page, 1);
+    }
+
+    #[test]
+    fn huge_page_numbers_are_ignored() {
+        // Review N10: keine riesige Vorbelegung, Einträge der ungültigen Seite werden verworfen
+        let sync = parse(
+            "Unit:1\n{1\n(1,10:0,0:10,10,0\n}1\n{999999999999\n(1,11:0,0:10,10,0\n}999999999999\n",
+        );
+        assert_eq!(sync.page_count(), 1);
+        assert_eq!(sync.pdf_for_line(11).map(|point| point.page), Some(0));
     }
 }

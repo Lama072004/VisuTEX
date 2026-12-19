@@ -1,0 +1,56 @@
+{
+  "nachher": {
+    "ping": {
+      "id": 6,
+      "jsonrpc": "2.0",
+      "result": {}
+    },
+    "unbekannte_methode": {
+      "error": {
+        "code": -32601,
+        "message": "Methode „resources/list“ wird nicht unterstützt. / Method not found."
+      },
+      "id": 4,
+      "jsonrpc": "2.0"
+    },
+    "unbekanntes_werkzeug": {
+      "error": {
+        "code": -32602,
+        "message": "Unbekanntes Werkzeug „shell“. / Unknown tool."
+      },
+      "id": 5,
+      "jsonrpc": "2.0"
+    }
+  },
+  "vorher": {
+    "batch": {
+      "error": {
+        "code": -32600,
+        "message": "Batch-Anfragen werden nicht unterstützt. / Batches are not supported."
+      },
+      "id": null,
+      "jsonrpc": "2.0"
+    },
+    "kein_json": {
+      "error": {
+        "code": -32700,
+        "message": "Ungültiges JSON. / Parse error."
+      },
+      "id": null,
+      "jsonrpc": "2.0"
+    },
+    "ping_vor_initialize": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "result": {}
+    },
+    "tools_list_vor_initialize": {
+      "error": {
+        "code": -32600,
+        "message": "Zuerst „initialize“ senden. / Send initialize first."
+      },
+      "id": 2,
+      "jsonrpc": "2.0"
+    }
+  }
+}

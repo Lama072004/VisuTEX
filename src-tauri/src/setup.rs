@@ -157,8 +157,8 @@ fn is_packaged(exe: &Path) -> bool {
     }
 }
 
-/// Wie wurde dieses Programm installiert? `nsis` (Setup.exe), `msi`, `package` (deb/rpm),
-/// `appimage` oder `exe` (einzelne Programmdatei, ggf. über die eigene Einrichtung).
+/// Wie wurde dieses Programm installiert? `nsis` (Setup.exe), `msi`, `deb`, `rpm`, `package`
+/// (Paket unbekannter Art, z. B. Arch), `appimage` oder `exe` (einzelne Programmdatei, ggf. über die eigene Einrichtung).
 pub fn install_kind() -> &'static str {
     let Some(exe) = current_exe() else {
         return "exe";
@@ -177,9 +177,28 @@ pub fn install_kind() -> &'static str {
             return "msi";
         }
     } else if is_packaged(&exe) {
-        return "package";
+        return package_kind(&exe);
     }
     "exe"
+}
+
+/// Gehört die Programmdatei einem deb- oder rpm-Paket? (`dpkg -S` bzw. `rpm -qf`)
+fn package_kind(exe: &Path) -> &'static str {
+    let owned = |tool: &str, arguments: &[&str]| {
+        Command::new(tool)
+            .args(arguments)
+            .arg(exe)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|output| output.status.success())
+    };
+    if owned("dpkg", &["-S"]) {
+        "deb"
+    } else if owned("rpm", &["-qf"]) {
+        "rpm"
+    } else {
+        "package"
+    }
 }
 
 /// Testmodus (nur Debug-Builds): `VISUTEX_SETUP_SANDBOX=<Ordner>` leitet Verknüpfungen,
@@ -213,7 +232,7 @@ pub fn load_state(data_dir: &Path) -> Option<SetupState> {
 fn save_state(data_dir: &Path, state: &SetupState) -> Result<(), String> {
     std::fs::create_dir_all(data_dir).map_err(|error| error.to_string())?;
     let text = serde_json::to_string_pretty(state).map_err(|error| error.to_string())?;
-    std::fs::write(data_dir.join(STATE_FILE), text)
+    crate::files::write_text_atomic(&data_dir.join(STATE_FILE), &text)
         .map_err(|error| format!("Einrichtung konnte nicht gespeichert werden: {error}"))
 }
 

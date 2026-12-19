@@ -1,0 +1,24 @@
+% Synthetisches Fremddokument: Änderungen nachverfolgen mit dem Paket changes (R2.1)
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[ngerman]{babel}
+\usepackage[markup=default]{changes}
+\definechangesauthor[name={Anna Betreuerin}, color=orange]{AB}
+\definechangesauthor[name={Sven Student}]{SS}
+
+\begin{document}
+
+\section{Einleitung}
+
+Die Messung \added[id=AB]{wurde dreimal wiederholt und} zeigt einen klaren Trend.
+Der Aufbau war \deleted[id=SS]{sehr} einfach.
+
+Wir \replaced[id=AB,comment={Bitte, einheitlich}]{verwenden}{benutzen} das Verfahren
+aus \deleted[id=AB]{der Arbeit {\cite{knuth}}} der Literatur.
+
+Formatierter Text: \added[id=SS]{ein \textbf{fetter} Zusatz} und
+ungewöhnlicher Leerraum \added [id=AB] {hier}.
+
+Ohne Autor: \added{anonym eingefügt} und \deleted{anonym gelöscht}.
+
+\end{document}

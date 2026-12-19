@@ -47,6 +47,9 @@ pub struct Chart {
     pub smooth: bool,
     /// Dezimalkomma an den Achsen (deutsche Dokumente)
     pub decimal_comma: bool,
+    /// Verknüpfung zur Datendatei, aus der `data` stammt
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<super::daten::DataLink>,
 }
 
 impl Default for Chart {
@@ -64,6 +67,7 @@ impl Default for Chart {
             marks: true,
             smooth: false,
             decimal_comma: true,
+            source: None,
         }
     }
 }
@@ -91,45 +95,9 @@ pub fn number(cell: &str) -> Option<f64> {
 }
 
 /// Tabelle aus Text: Tabulatoren (aus Excel/LibreOffice kopiert), sonst `;` (deutsche CSV) bzw.
-/// `,`. Anführungszeichen wie in CSV; leere Zeilen werden ausgelassen.
+/// `,`. Anführungszeichen wie in CSV (auch mit Zeilenumbruch darin); leere Zeilen werden ausgelassen.
 pub fn parse_table(text: &str) -> Vec<Vec<String>> {
-    let first = text
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("");
-    let separator = if first.contains('\t') {
-        '\t'
-    } else if first.contains(';') {
-        ';'
-    } else {
-        ','
-    };
-    let mut rows = Vec::new();
-    for line in text.lines() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let mut cells = Vec::new();
-        let mut current = String::new();
-        let mut quoted = false;
-        let mut chars = line.chars().peekable();
-        while let Some(c) = chars.next() {
-            match c {
-                '"' if quoted && chars.peek() == Some(&'"') => {
-                    current.push('"');
-                    chars.next();
-                }
-                '"' => quoted = !quoted,
-                c if c == separator && !quoted => {
-                    cells.push(std::mem::take(&mut current).trim().to_string())
-                }
-                c => current.push(c),
-            }
-        }
-        cells.push(current.trim().to_string());
-        rows.push(cells);
-    }
-    rows
+    super::daten::csv::parse(text)
 }
 
 /// Zahl für den Code (Punkt als Dezimalzeichen, ohne überflüssige Nullen).

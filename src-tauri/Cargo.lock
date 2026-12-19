@@ -5438,6 +5438,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "spellbook"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a"
+dependencies = [
+ "foldhash",
+ "hashbrown 0.17.1",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5890,6 +5900,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-single-instance"
+version = "2.4.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db817fe9295e19b7d8357e900af31edb93703dd9fb6de524b007b47b6afc63b0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "windows-sys 0.60.2",
+ "zbus",
+]
+
+[[package]]
 name = "tauri-runtime"
 version = "2.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6322,8 +6348,6 @@ dependencies = [
 [[package]]
 name = "tectonic_xetex_layout"
 version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd93757ddf6028ad5f7d946c2d24a4cd5180998d414b30849fffc14722cfb4b1"
 dependencies = [
  "cc",
  "enrede",
@@ -7148,15 +7172,20 @@ dependencies = [
  "hayro",
  "hayro-svg",
  "image",
+ "libc",
+ "regex",
  "reqwest",
+ "roxmltree",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "spellbook",
  "svg2pdf",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
  "tectonic",
  "tectonic_bridge_core",
  "tectonic_bundles",
@@ -7165,6 +7194,7 @@ dependencies = [
  "tectonic_status_base",
  "windows 0.61.3",
  "windows-collections 0.2.0",
+ "zbus",
  "zip",
 ]
 

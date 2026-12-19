@@ -130,6 +130,16 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 
 fn client(timeout: u64) -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
+        // Jede Weiterleitung muss wieder auf einen erlaubten Host zeigen (höchstens 5 Schritte).
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                attempt.error("Zu viele Weiterleitungen.")
+            } else if allowed_redirect(attempt.url().as_str()) {
+                attempt.follow()
+            } else {
+                attempt.error("Weiterleitung auf eine nicht erlaubte Adresse.")
+            }
+        }))
         .timeout(Duration::from_secs(timeout))
         .connect_timeout(Duration::from_secs(8))
         .user_agent(format!("VisuTeX/{}", current_version()))
@@ -168,7 +178,10 @@ fn pick_asset(assets: &[serde_json::Value], kind: &str) -> Option<UpdateAsset> {
         // MSI: neues MSI installieren (Administratorrechte über die UAC-Abfrage von Windows)
         "msi" => find(&|name| name.ends_with(".msi")),
         "appimage" => find(&|name| name.ends_with(".appimage")),
-        // deb/rpm (Paketverwaltung): nur Hinweis + Release-Seite
+        // deb/rpm (Paketverwaltung): Datei laden und an die Softwareverwaltung übergeben
+        "deb" => find(&|name| name.ends_with(".deb")),
+        "rpm" => find(&|name| name.ends_with(".rpm")),
+        // Paket unbekannter Art (z. B. Arch): nur Hinweis + Release-Seite
         "package" => None,
         _ if cfg!(windows) => find(&|name| name.ends_with("_windows_x64.exe"))
             .or_else(|| find(&|name| name.ends_with("-portable.zip"))),
@@ -176,10 +189,14 @@ fn pick_asset(assets: &[serde_json::Value], kind: &str) -> Option<UpdateAsset> {
     }
 }
 
-/// Testmodus (nur Debug-Builds): `VISUTEX_UPDATE_FEED=<URL>` ersetzt die GitHub-Abfrage durch
-/// eine lokale Releases-Liste (gleiches JSON-Format), Downloads dürfen dann von `127.0.0.1` kommen.
+/// Ist dies eine Testversion mit lokalem Update-Feed (Feature `update-testfeed`)?
+pub const TESTFEED_BUILD: bool = cfg!(feature = "update-testfeed");
+
+/// Testmodus (Debug-Builds und Builds mit dem Feature `update-testfeed`):
+/// `VISUTEX_UPDATE_FEED=<URL>` ersetzt die GitHub-Abfrage durch eine lokale Releases-Liste
+/// (gleiches JSON-Format), Downloads dürfen dann von `127.0.0.1` kommen.
 fn test_feed() -> Option<String> {
-    if !cfg!(debug_assertions) {
+    if !(cfg!(debug_assertions) || TESTFEED_BUILD) {
         return None;
     }
     std::env::var("VISUTEX_UPDATE_FEED")
@@ -187,11 +204,58 @@ fn test_feed() -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
+/// Erlaubte Download-Adresse: nur Dateien aus den Releases dieses Repositorys bei GitHub (oder
+/// im Testmodus vom lokalen Feed). Host exakt, kein Benutzername, kein fremder Port.
 fn allowed_download(url: &str) -> bool {
-    let lower = url.to_lowercase();
-    lower.starts_with("https://github.com/")
-        || lower.starts_with("https://objects.githubusercontent.com/")
-        || (test_feed().is_some() && lower.starts_with("http://127.0.0.1:"))
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if parsed.username() != "" || parsed.password().is_some() {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("").to_lowercase();
+    let prefix = format!("/{}/releases/download/", REPOSITORY.to_lowercase());
+    if parsed.scheme() == "https" && parsed.port().is_none() {
+        return (host == "github.com" && parsed.path().to_lowercase().starts_with(&prefix))
+            || is_github_storage_host(&host);
+    }
+    test_feed().is_some() && parsed.scheme() == "http" && host == "127.0.0.1"
+}
+
+/// Speicher-Hosts, auf die GitHub Release-Dateien weiterleitet.
+fn is_github_storage_host(host: &str) -> bool {
+    matches!(
+        host,
+        "objects.githubusercontent.com"
+            | "release-assets.githubusercontent.com"
+            | "github-releases.githubusercontent.com"
+    )
+}
+
+/// Erlaubtes Ziel einer Weiterleitung: wie ein Download, zusätzlich die GitHub-API.
+fn allowed_redirect(url: &str) -> bool {
+    allowed_download(url)
+        || reqwest::Url::parse(url).is_ok_and(|parsed| {
+            parsed.scheme() == "https"
+                && parsed.host_str().is_some_and(|host| {
+                    host.eq_ignore_ascii_case("api.github.com")
+                        || host.eq_ignore_ascii_case("github.com")
+                })
+        })
+}
+
+/// Zuletzt geprüfte Datei des neuesten Releases: `update_install` nimmt nur noch deren Namen
+/// von der Oberfläche entgegen und holt URL, Größe und Prüfsumme von hier.
+static CHECKED: std::sync::Mutex<Option<UpdateAsset>> = std::sync::Mutex::new(None);
+
+/// Datei laut letzter Update-Prüfung (nach Name).
+pub fn checked_asset(name: &str) -> Result<UpdateAsset, String> {
+    CHECKED
+        .lock()
+        .ok()
+        .and_then(|asset| asset.clone())
+        .filter(|asset| asset.name == name)
+        .ok_or_else(|| "Update-Datei unbekannt – bitte erneut nach Updates suchen.".to_string())
 }
 
 /// Fragt die Releases ab und liefert die neueste Version.
@@ -251,6 +315,13 @@ pub fn check() -> Result<UpdateInfo, String> {
         .chars()
         .take(2000)
         .collect();
+    let asset = release
+        .get("assets")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|assets| pick_asset(assets, crate::setup::install_kind()));
+    if let Ok(mut checked) = CHECKED.lock() {
+        *checked = asset.clone();
+    }
     Ok(UpdateInfo {
         newer: is_newer(&latest, &current),
         current,
@@ -265,10 +336,209 @@ pub fn check() -> Result<UpdateInfo, String> {
             .unwrap_or("")
             .to_string(),
         notes,
-        asset: release
-            .get("assets")
-            .and_then(serde_json::Value::as_array)
-            .and_then(|assets| pick_asset(assets, crate::setup::install_kind())),
+        asset,
+    })
+}
+
+/// Lädt `asset` nach `download` und prüft Größe und SHA-256; bei Abweichung wird die Datei gelöscht.
+fn download_verified(
+    asset: &UpdateAsset,
+    download: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(), String> {
+    if !allowed_download(&asset.url) {
+        return Err("Unerwartete Download-Adresse.".into());
+    }
+    let mut response = client(1800)?
+        .get(&asset.url)
+        .send()
+        .map_err(|error| format!("Download fehlgeschlagen: {error}"))?;
+    if !allowed_download(response.url().as_str()) {
+        return Err("Unerwartete Download-Adresse.".into());
+    }
+    if !response.status().is_success() {
+        return Err(format!("Download fehlgeschlagen ({}).", response.status()));
+    }
+    let total = response.content_length().unwrap_or(asset.size);
+    let mut file = std::fs::File::create(download).map_err(|error| error.to_string())?;
+    let mut buffer = vec![0u8; 1 << 16];
+    let mut loaded = 0u64;
+    loop {
+        let read = response
+            .read(&mut buffer)
+            .map_err(|error| format!("Download abgebrochen: {error}"))?;
+        if read == 0 {
+            break;
+        }
+        std::io::Write::write_all(&mut file, &buffer[..read]).map_err(|error| error.to_string())?;
+        loaded += read as u64;
+        progress(loaded, total);
+    }
+    file.sync_all().map_err(|error| error.to_string())?;
+    drop(file);
+    if asset.size > 0 && loaded != asset.size {
+        let _ = std::fs::remove_file(download);
+        return Err("Download unvollständig – bitte erneut versuchen.".into());
+    }
+    // Prüfsumme über die fertige Datei auf der Platte (nicht über den Strom): geprüft wird, was
+    // später ausgeführt/installiert wird.
+    let actual = file_sha256(download)?;
+    if !digest_matches(&asset.digest, &actual) {
+        let _ = std::fs::remove_file(download);
+        return Err(
+            "Prüfsumme der heruntergeladenen Datei stimmt nicht – Update abgebrochen.".into(),
+        );
+    }
+    Ok(())
+}
+
+/// SHA-256 einer Datei (hex).
+fn file_sha256(path: &Path) -> Result<String, String> {
+    let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
+    let mut buffer = vec![0u8; 1 << 16];
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        sha2::Digest::update(&mut hasher, &buffer[..read]);
+    }
+    Ok(hex(&sha2::Digest::finalize(hasher)))
+}
+
+/// Nur eine Installation/ein Paket-Download gleichzeitig (mehrere Fenster, Doppelklick).
+static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sperre gegen parallele Updates; wird beim Verlassen freigegeben.
+struct BusyGuard;
+
+impl BusyGuard {
+    fn acquire() -> Result<Self, String> {
+        BUSY.compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        )
+        .map(|_| BusyGuard)
+        .map_err(|_| "Ein Update wird bereits geladen.".to_string())
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        BUSY.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Eindeutiger Name der Download-Datei im Arbeitsordner (Prozess-Id + Zähler).
+fn unique_download(work_dir: &Path) -> PathBuf {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let counter = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    work_dir.join(format!("update-{}-{counter}.download", std::process::id()))
+}
+
+/// Ergebnis des Downloads eines deb/rpm-Pakets.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageDownload {
+    pub path: String,
+    /// Befehl zum Kopieren (`sudo apt install ./…` bzw. `sudo dnf install ./…`)
+    pub command: String,
+}
+
+/// Ablageordner für Pakete: Download-Ordner des Nutzers, sonst `fallback`.
+fn download_folder(fallback: &Path) -> PathBuf {
+    #[cfg(not(windows))]
+    if let Ok(output) = std::process::Command::new("xdg-user-dir")
+        .arg("DOWNLOAD")
+        .output()
+    {
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let folder = PathBuf::from(&text);
+        // `xdg-user-dir` liefert ohne Konfiguration das Home-Verzeichnis – dann lieber der Rückfall.
+        if !text.is_empty() && folder.is_dir() && home.as_deref() != Some(folder.as_path()) {
+            return folder;
+        }
+    }
+    fallback.to_path_buf()
+}
+
+/// Freier Dateiname in `folder`: `name`, sonst `name-2.ext`, `name-3.ext` … (nie überschreiben).
+fn free_name(folder: &Path, name: &str) -> PathBuf {
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) => (stem, format!(".{extension}")),
+        None => (name, String::new()),
+    };
+    let mut candidate = folder.join(name);
+    let mut counter = 2;
+    while candidate.exists() {
+        candidate = folder.join(format!("{stem}-{counter}{extension}"));
+        counter += 1;
+    }
+    candidate
+}
+
+/// Zuletzt heruntergeladenes Paket: nur dieses darf `update_open_package` öffnen.
+static LAST_PACKAGE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+pub fn last_package() -> Option<PathBuf> {
+    LAST_PACKAGE
+        .lock()
+        .ok()?
+        .clone()
+        .filter(|path| path.is_file())
+}
+
+/// Befehl für die Paketverwaltung (Dateiname im Befehl in Anführungszeichen, falls nötig).
+fn install_command(path: &Path) -> String {
+    let file = path.display().to_string();
+    let quoted = if file
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._-+~".contains(c))
+    {
+        file
+    } else {
+        format!("'{}'", file.replace('\'', "'\\''"))
+    };
+    let tool = if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("rpm"))
+    {
+        "dnf"
+    } else {
+        "apt"
+    };
+    format!("sudo {tool} install {quoted}")
+}
+
+/// deb/rpm: Datei laden, prüfen und im Download-Ordner ablegen (ohne etwas zu installieren oder zu
+/// überschreiben). Die Oberfläche übergibt sie danach der Softwareverwaltung (`xdg-open`) oder zeigt
+/// den Befehl zum Kopieren.
+pub fn download_package(
+    asset: &UpdateAsset,
+    work_dir: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<PackageDownload, String> {
+    let lower = asset.name.to_lowercase();
+    if !(lower.ends_with(".deb") || lower.ends_with(".rpm")) || asset.name.contains(['/', '\\']) {
+        return Err("Keine Paketdatei.".into());
+    }
+    let _busy = BusyGuard::acquire()?;
+    std::fs::create_dir_all(work_dir).map_err(|error| error.to_string())?;
+    let download = unique_download(work_dir);
+    download_verified(asset, &download, progress)?;
+    let target = free_name(&download_folder(work_dir), &asset.name);
+    crate::files::replace_with(&download, &target)
+        .map_err(|error| format!("Paket konnte nicht abgelegt werden: {error}"))?;
+    if let Ok(mut last) = LAST_PACKAGE.lock() {
+        *last = Some(target.clone());
+    }
+    Ok(PackageDownload {
+        command: install_command(&target),
+        path: target.display().to_string(),
     })
 }
 
@@ -281,49 +551,15 @@ pub fn install(
     work_dir: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Option<PathBuf>, String> {
-    if !allowed_download(&asset.url) {
-        return Err("Unerwartete Download-Adresse.".into());
+    let lower = asset.name.to_lowercase();
+    if lower.ends_with(".deb") || lower.ends_with(".rpm") {
+        return Err("deb/rpm werden über die Paketverwaltung installiert.".into());
     }
     let exe = crate::setup::current_exe().ok_or("Programmdatei nicht gefunden.")?;
+    let _busy = BusyGuard::acquire()?;
     std::fs::create_dir_all(work_dir).map_err(|error| error.to_string())?;
-    let download = work_dir.join("update.download");
-    let mut response = client(1800)?
-        .get(&asset.url)
-        .send()
-        .map_err(|error| format!("Download fehlgeschlagen: {error}"))?;
-    if !response.status().is_success() {
-        return Err(format!("Download fehlgeschlagen ({}).", response.status()));
-    }
-    let total = response.content_length().unwrap_or(asset.size);
-    let mut file = std::fs::File::create(&download).map_err(|error| error.to_string())?;
-    let mut buffer = vec![0u8; 1 << 16];
-    let mut loaded = 0u64;
-    let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
-    loop {
-        let read = response
-            .read(&mut buffer)
-            .map_err(|error| format!("Download abgebrochen: {error}"))?;
-        if read == 0 {
-            break;
-        }
-        std::io::Write::write_all(&mut file, &buffer[..read]).map_err(|error| error.to_string())?;
-        sha2::Digest::update(&mut hasher, &buffer[..read]);
-        loaded += read as u64;
-        progress(loaded, total);
-    }
-    drop(file);
-    if asset.size > 0 && loaded != asset.size {
-        let _ = std::fs::remove_file(&download);
-        return Err("Download unvollständig – bitte erneut versuchen.".into());
-    }
-    let actual = hex(&sha2::Digest::finalize(hasher));
-    if !digest_matches(&asset.digest, &actual) {
-        let _ = std::fs::remove_file(&download);
-        return Err(
-            "Prüfsumme der heruntergeladenen Datei stimmt nicht – Update abgebrochen.".into(),
-        );
-    }
-    let lower = asset.name.to_lowercase();
+    let download = unique_download(work_dir);
+    download_verified(asset, &download, progress)?;
     if lower.ends_with("-setup.exe") || lower.ends_with(".msi") {
         let installer = work_dir.join(if lower.ends_with(".msi") {
             "VisuTeX-Update.msi"
@@ -390,8 +626,9 @@ fn installer_script(installer: &Path, exe: &Path) -> String {
     };
     format!(
         "Start-Sleep -Seconds 2; {run}; Start-Sleep -Seconds 1; \
-         if (-not (Get-Process -Name '{process}' -ErrorAction SilentlyContinue)) {{ Start-Process -FilePath {} }}",
-        quote(exe)
+         if (-not (Get-Process -Name '{process}' -ErrorAction SilentlyContinue)) {{ Start-Process -FilePath {} -ArgumentList '{}' }}",
+        quote(exe),
+        crate::launch::RESTART_FLAG
     )
 }
 
@@ -423,13 +660,14 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// GitHub-Prüfsumme (`sha256:<hex>`) vergleichen; ohne Angabe (ältere Releases) nur die Größe.
+/// GitHub-Prüfsumme (`sha256:<hex>`) vergleichen; ohne Angabe (ältere Releases) nur die Größe,
+/// ein anderes Verfahren gilt als nicht bestanden.
 fn digest_matches(expected: &str, actual_sha256: &str) -> bool {
     match expected.trim().split_once(':') {
         Some((algorithm, value)) if algorithm.eq_ignore_ascii_case("sha256") => {
             value.trim().eq_ignore_ascii_case(actual_sha256)
         }
-        Some(_) => true, // anderes Verfahren – nicht prüfbar
+        Some(_) => false, // unbekanntes Verfahren: nicht prüfbar = nicht bestanden
         None => expected.trim().is_empty() || expected.trim().eq_ignore_ascii_case(actual_sha256),
     }
 }
@@ -496,7 +734,101 @@ mod tests {
             pick_asset(&assets, "msi").unwrap().name,
             "VisuTeX_0.2.0_x64_en-US.msi"
         );
+        assert_eq!(
+            pick_asset(&assets, "deb").unwrap().name,
+            "VisuTeX_0.2.0_amd64.deb"
+        );
+        assert!(pick_asset(&assets, "rpm").is_none(), "keine rpm im Release");
         assert!(pick_asset(&assets, "package").is_none());
+    }
+
+    #[test]
+    fn download_urls_are_restricted_to_the_repository() {
+        let good = "https://github.com/Lama072004/VisuTEX/releases/download/v0.2.0/a.deb";
+        assert!(allowed_download(good));
+        assert!(allowed_download(
+            &good.replace("Lama072004/VisuTEX", "lama072004/visutex")
+        ));
+        assert!(allowed_download(
+            "https://objects.githubusercontent.com/x/y?z=1"
+        ));
+        assert!(allowed_download(
+            "https://release-assets.githubusercontent.com/x"
+        ));
+        for bad in [
+            "https://github.com/fremder/VisuTEX/releases/download/v1/a.deb",
+            "https://github.com/Lama072004/VisuTEX/raw/main/a.deb",
+            "https://github.com.evil.example/Lama072004/VisuTEX/releases/download/a",
+            "https://evil.example/https://github.com/Lama072004/VisuTEX/releases/download/a",
+            "https://user@github.com/Lama072004/VisuTEX/releases/download/a",
+            "https://github.com:8443/Lama072004/VisuTEX/releases/download/a",
+            "http://github.com/Lama072004/VisuTEX/releases/download/a",
+            "https://objects.githubusercontent.com.evil.example/x",
+            "ftp://github.com/Lama072004/VisuTEX/releases/download/a",
+            "kein url",
+            "",
+        ] {
+            assert!(!allowed_download(bad), "{bad}");
+        }
+        // lokaler Feed nur im Testmodus (Debug-Build der Tests: erlaubt, aber nur mit gesetzter Variable)
+        if test_feed().is_none() {
+            assert!(!allowed_download("http://127.0.0.1:8080/a.exe"));
+        }
+        // Weiterleitungen: GitHub-API und Speicher ja, fremde Hosts nein
+        assert!(allowed_redirect(
+            "https://api.github.com/repositories/1/releases"
+        ));
+        assert!(allowed_redirect("https://objects.githubusercontent.com/a"));
+        assert!(!allowed_redirect("https://example.org/a"));
+        assert!(!allowed_redirect("http://api.github.com/a"));
+    }
+
+    #[test]
+    fn redirect_to_foreign_host_is_rejected() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 1024];
+                let _ = stream.read(&mut buffer);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: https://example.org/boese.exe\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        // 127.0.0.1 ist ohne Testmodus nicht erlaubt -> schon die erste Adresse scheitert;
+        // die Weiterleitungs-Richtlinie wird direkt geprüft.
+        let result = client(5)
+            .unwrap()
+            .get(format!("http://127.0.0.1:{port}/a"))
+            .send();
+        let _ = server.join();
+        assert!(
+            result.is_err(),
+            "Weiterleitung auf fremden Host muss scheitern"
+        );
+    }
+
+    #[test]
+    fn free_name_never_overwrites_and_command_is_quoted() {
+        let dir = std::env::temp_dir().join(format!("visutex-pkg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(free_name(&dir, "a.deb"), dir.join("a.deb"));
+        std::fs::write(dir.join("a.deb"), b"1").unwrap();
+        assert_eq!(free_name(&dir, "a.deb"), dir.join("a-2.deb"));
+        std::fs::write(dir.join("a-2.deb"), b"2").unwrap();
+        assert_eq!(free_name(&dir, "a.deb"), dir.join("a-3.deb"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            install_command(Path::new("/home/u/Downloads/visutex_0.2.0_amd64.deb")),
+            "sudo apt install /home/u/Downloads/visutex_0.2.0_amd64.deb"
+        );
+        assert_eq!(
+            install_command(Path::new("/home/o'x/a b.rpm")),
+            "sudo dnf install '/home/o'\\''x/a b.rpm'"
+        );
     }
 
     #[test]
@@ -511,7 +843,10 @@ mod tests {
         assert!(msi.contains("-Verb RunAs -Wait"));
         // Pfad mit Leerzeichen bzw. Apostroph korrekt eingebettet
         assert!(msi.contains(r#"/i "C:\Users\O''Brien\AppData\Local\update\VisuTeX-Update.msi""#));
-        assert!(msi.contains("Start-Process -FilePath 'D:\\Program Files\\VisuTEX\\visutex.exe'"));
+        // Neustart mit `--neustart` (die alte Instanz ist dann schon beendet)
+        assert!(msi.contains(
+            "Start-Process -FilePath 'D:\\Program Files\\VisuTEX\\visutex.exe' -ArgumentList '--neustart'"
+        ));
         let setup = installer_script(Path::new(r"C:\temp\VisuTeX-Setup.exe"), exe);
         assert!(setup.contains("'/S','/UPDATE'"));
         assert!(!setup.contains("RunAs"));
@@ -550,6 +885,11 @@ mod tests {
         ));
         assert!(!digest_matches("sha256:00", &sha));
         assert!(digest_matches("", &sha));
+        assert!(!digest_matches(
+            "md5:d41d8cd98f00b204e9800998ecf8427e",
+            &sha
+        ));
+        assert!(!digest_matches("sha512:abc", &sha));
     }
 
     #[test]

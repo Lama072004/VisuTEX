@@ -1,0 +1,15 @@
+# Vorlage des Tauri-Bundlers für deb/rpm (F41/R0.4): Exec mit %F, damit ein Doppelklick die Datei übergibt.
+[Desktop Entry]
+Categories={{categories}}
+{{#if comment}}
+Comment={{comment}}
+{{/if}}
+Exec={{exec}} %F
+StartupWMClass={{exec}}
+Icon={{icon}}
+Name={{name}}
+Terminal=false
+Type=Application
+{{#if mime_type}}
+MimeType={{mime_type}}
+{{/if}}

@@ -1,0 +1,20 @@
+% VisuTeX: Hülle zum Vorkompilieren der Präambel zu einem TeX-Format (R3-3).
+% Wird von src/texformat.rs gefüllt: die Zeile mit dem Platzhalter (zwei At-Zeichen, FIXED, zwei At-Zeichen) wird durch den festen Präambelteil ersetzt.
+%
+% XeTeX verweigert \dump, sobald eine native (OpenType-)Schrift geladen ist. Deshalb lädt NFSS
+% während des Format-Baus für jede Schrift der Kodierung TU eine TFM-Ersatzschrift und merkt sich
+% den NFSS-Namen; vor \dump werden diese Namen vergessen (\relax), sodass NFSS sie im echten Lauf
+% als OpenType neu lädt. \everyjob wählt die Schrift zu Beginn neu.
+% Ersatzschrift: dieselbe Familie/Serie/Form in T1 (gleiche Entwurfsgröße und Maße, z. B.
+% ec-lmr10 für 10 pt, ec-lmbx12 für fett), sonst ec-lmr12. Das Geviert (\fontdimen6) wird auf die
+% Schriftgröße gesetzt wie bei OpenType in XeTeX (sonst weichen em-Maße minimal ab).
+% \glb@currsize wird geleert: sonst hielte NFSS die beim Bau gesetzten Mathematik-Schriften
+% (\textfont… = Ersatzschriften) für die Dokumentgröße für gültig und lüde sie nicht neu.
+\let\vtxdump\dump \let\dump\relax \input tectonic-format-latex.tex \let\dump\vtxdump
+\makeatletter\gdef\vtx@fonts{}\let\vtx@forget\relax\let\vtx@extract\extract@font
+\def\vtx@quad{\fontdimen6\font@name=\f@size\p@}
+\def\vtx@substitute{\begingroup\def\f@encoding{T1}\edef\curr@fontshape{T1/\f@family/\f@series/\f@shape}\expandafter\ifx\csname T1+\f@family\endcsname\relax\try@load@fontshape\fi\expandafter\ifx\csname\curr@fontshape\endcsname\relax\xdef\vtx@ext{ec-lmr12 at \f@size pt}\else\get@external@font\xdef\vtx@ext{\external@font}\fi\endgroup}
+\def\extract@font{\get@external@font\edef\reserved@a{\detokenize{TU}}\ifx\f@encoding\reserved@a\vtx@substitute\let\external@font\vtx@ext\let\vtx@fix\vtx@quad\xdef\vtx@fonts{\vtx@fonts\noexpand\vtx@forget\expandafter\noexpand\font@name}\else\let\vtx@fix\relax\fi\global\expandafter\font\font@name\external@font\relax\vtx@fix\font@name\relax\csname\f@encoding+\f@family\endcsname\csname\curr@fontshape\endcsname\relax}\makeatother
+@@FIXED@@
+\makeatletter\def\vtx@forget#1{\global\let#1\relax}\vtx@fonts\let\extract@font\vtx@extract\gdef\glb@currsize{}\everyjob\expandafter{\the\everyjob\selectfont}\makeatother
+\dump

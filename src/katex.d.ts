@@ -6,6 +6,7 @@ declare module "katex" {
       throwOnError?: boolean;
       strict?: "warn" | "ignore" | "error";
       trust?: boolean;
+    output?: "html" | "mathml" | "htmlAndMathml";
       /** Eigene Makros, z. B. { "\\R": "\\mathbb{R}" } */
       macros?: Record<string, string>;
     },

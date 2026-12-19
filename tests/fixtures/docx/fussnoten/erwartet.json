@@ -1,0 +1,59 @@
+{
+  "doc": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "Behauptung",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "text": "Quelle: Müller 2020, S. 3 & mehr."
+            },
+            "type": "footnote"
+          },
+          {
+            "text": " und noch eine",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "text": "Zweite kursive Fußnote."
+            },
+            "type": "footnote"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Mit Endnote",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "text": "Eine Endnote."
+            },
+            "type": "footnote"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "images": [],
+  "settingsPatch": {
+    "paragraphStyle": "skip"
+  },
+  "warnings": [
+    "Endnoten als Fußnoten übernommen",
+    "Formatierung und Formeln in Fußnoten als Klartext übernommen"
+  ]
+}

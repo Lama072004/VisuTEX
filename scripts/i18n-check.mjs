@@ -53,12 +53,30 @@ const TABLE_FILES = [
   "components/Ribbon.tsx",
   "editor/schema.ts",
   "components/ReviewPanel.tsx",
+  "components/PdfNotesDialog.tsx",
+  "latex/texErrors.ts",
+  "latex/previewNotice.ts",
+  "latex/settings.ts",
+  "components/Backstage.tsx",
+  "components/DocumentSettingsDialog.tsx",
+  "editor/nodeViews.tsx",
+  "math/mathCatalog.ts",
 ];
+
+/** Beschriftungs-Schlüssel in Tabellen: jeder Wert ist ein Text (auch „n-te Wurzel“). */
+const LABEL_KEYS = /\b(?:label|title|category):\s*"((?:[^"\\]|\\.)*)"/g;
+// Schlüssel auch in camelCase (`thesisType: "Art der Arbeit"`, `headerLeft: "Kopfzeile links"`)
+/**
+ * Sonstige Schlüssel: Wert beginnt mit einem Großbuchstaben, danach Kleinbuchstabe oder eine Abkürzung mit
+ * Leerzeichen/Bindestrich („PDF kompilieren“, „IEEE (numerisch)“) – Kennungen wie `"global"` bleiben außen vor.
+ */
+const TEXT_VALUES = /\b[a-z][A-Za-z]*:\s*"([A-ZÄÖÜ](?:[a-zäöüß]|[A-ZÄÖÜ]+[\s-])[^"\\]*)"/g;
 
 export function collectKeys() {
   const keys = new Map();
   const add = (value, file) => {
-    if (value && /[A-Za-zÄÖÜäöüß]/.test(value) && !value.includes("t(") && !keys.has(value)) {
+    // verschachteltes `t(` (kein Text) ausschließen, „Abschnitt(e)“ aber nicht
+    if (value && /[A-Za-zÄÖÜäöüß]/.test(value) && !/\bt\(/.test(value) && !keys.has(value)) {
       keys.set(value, relative(root, file).replace(/\\/g, "/"));
     }
   };
@@ -75,9 +93,28 @@ export function collectKeys() {
     // Tabellen: label: "…", category: "…", Werte deutscher Bezeichnungen
     const relativePath = relative(sourceDir, file).replace(/\\/g, "/");
     if (TABLE_FILES.includes(relativePath)) {
-      for (const match of text.matchAll(/\b(?:label|category|[a-z]+):\s*"([A-ZÄÖÜ][a-zäöüß][^"\\]*)"/g)) add(match[1], file);
+      // nur Wörter (mind. 4 Buchstaben am Stück) – Listenmuster wie „a)  b)  c)“ bleiben unübersetzt
+      for (const match of text.matchAll(LABEL_KEYS)) {
+        if (/[A-Za-zÄÖÜäöüß]{4,}/.test(match[1])) add(JSON.parse(`"${match[1]}"`), file);
+      }
+      for (const match of text.matchAll(TEXT_VALUES)) add(match[1], file);
+    }
+    // Formel-Galerien: Vorlagen `t(String.raw`…`, "Titel")` und Symboltitel `{ "\\circ": "Grad" }`
+    if (relativePath === "math/mathCatalog.ts") {
+      for (const match of text.matchAll(/`,\s*"((?:[^"\\]|\\.)*)"\s*\)/g)) add(JSON.parse(`"${match[1]}"`), file);
+      for (const match of text.matchAll(/"\s*:\s*"((?:[^"\\]|\\.)*)"/g)) add(JSON.parse(`"${match[1]}"`), file);
     }
   }
+  // Katalog häufiger Paketbefehle (gemeinsam mit Rust): Beschriftungen und Gruppen sind übersetzbar
+  const catalog = JSON.parse(readFileSync(join(sourceDir, "latex", "command-signatures.json"), "utf8"));
+  const catalogFile = join(sourceDir, "latex", "command-signatures.json");
+  for (const entry of catalog) {
+    add(entry.label, catalogFile);
+    add(entry.group, catalogFile);
+    for (const arg of entry.args) add(arg.label, catalogFile);
+  }
+  // feste Beschriftungen, die Rust für abgeleitete Argumente erzeugt
+  for (const label of ["Optionen", "Sternvariante", "Zusatz"]) add(label, catalogFile);
   return keys;
 }
 
@@ -95,15 +132,19 @@ if (isMain) {
     const entries = readLocale(code);
     const missing = [...keys.keys()].filter((key) => !entries.has(key));
     const unused = [...entries.keys()].filter((key) => !keys.has(key));
-    missingTotal += missing.length;
-    report[code] = { missing, unused };
+    // Platzhalter ({0}, {1} …) müssen in der Übersetzung genauso vorkommen wie im deutschen Text
+    const placeholders = (text) => [...text.matchAll(/\{\d+\}/g)].map((match) => match[0]).sort().join(",");
+    const broken = [...keys.keys()].filter((key) => entries.has(key) && placeholders(key) !== placeholders(entries.get(key)));
+    missingTotal += missing.length + broken.length;
+    report[code] = { missing, unused, broken };
   }
   if (process.argv.includes("--json")) {
     console.log(JSON.stringify(Object.fromEntries(Object.entries(report).map(([code, value]) => [code, value.missing])), null, 2));
   } else {
     console.log(`${keys.size} übersetzbare Texte in src/`);
-    for (const [code, { missing, unused }] of Object.entries(report)) {
-      console.log(`  ${code}: ${missing.length} fehlen, ${unused.length} ungenutzt`);
+    for (const [code, { missing, unused, broken }] of Object.entries(report)) {
+      console.log(`  ${code}: ${missing.length} fehlen, ${unused.length} ungenutzt${broken.length ? `, ${broken.length} mit falschen Platzhaltern` : ""}`);
+      for (const key of broken.slice(0, 15)) console.log(`      ! Platzhalter: ${JSON.stringify(key)}`);
       for (const key of missing.slice(0, 15)) console.log(`      – ${JSON.stringify(key)} (${keys.get(key)})`);
       if (missing.length > 15) console.log(`      … und ${missing.length - 15} weitere`);
     }

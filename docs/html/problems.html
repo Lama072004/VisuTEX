@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisuTeX – Probleme</title>
+<style>body{font:15px/1.55 system-ui,sans-serif;margin:0;background:#fff;color:#1f2328}
+nav{display:flex;flex-wrap:wrap;gap:14px;padding:10px 20px;border-bottom:1px solid #d0d7de;position:sticky;top:0;background:inherit}
+nav a{color:#0969da;text-decoration:none}nav a[aria-current]{font-weight:600}
+main{max-width:960px;margin:0 auto;padding:20px}
+input#filter{width:100%;box-sizing:border-box;padding:8px;margin-bottom:16px;border:1px solid #d0d7de;border-radius:6px;background:inherit;color:inherit}
+article{border:1px solid #d0d7de;border-radius:8px;padding:4px 16px;margin:0 0 14px}
+article time{font-size:12px;opacity:.65}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:5px 9px;text-align:left;vertical-align:top}
+code{font-size:13px}dt{font-weight:600;margin-top:6px}dd{margin:0}
+@media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3}nav,input#filter,article,td,th{border-color:#30363d}nav a{color:#4493f8}}</style>
+</head>
+<body>
+<nav><a href="index.html">Start</a><a href="brain.html">Kerngedächtnis</a><a href="architecture.html">Aufbau</a><a href="decisions.html">Entscheidungen</a><a href="problems.html" aria-current="page">Probleme</a><a href="tests.html">Testläufe</a><a href="reviews.html">Reviews</a><a href="journal.html">Journal</a><a href="prompts.html">Prompts</a></nav>
+<main>
+<h1>Probleme</h1>
+<p>Ältere Einträge: <code>.claude/VISUTEX_PROBLEME.md</code>.</p>
+<input id="filter" type="search" placeholder="Einträge filtern …" aria-label="Einträge filtern">
+<article id="P-001" class="entry problems" data-type="problems" data-status="offen" data-time="2026-12-14T19:50:04+01:00" data-refs="">
+  <h3>P-001 · Vorkompiliertes Präambel-Format abgeschaltet</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <p>Symptom: mit Format eine Seite mehr bzw. abweichende Seite 11. Ursache unbekannt. In der App aus (<code>docs/ARCHITEKTUR.md</code>, Punkt 12).</p>
+</article>
+<article id="P-002" class="entry problems" data-type="problems" data-status="offen" data-time="2026-12-14T19:50:04+01:00" data-refs="">
+  <h3>P-002 · Arbeitsstand nicht committet</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <p>Rund 200 geänderte Dateien seit <code>50b60ef</code>. Risiko bei Abgleichfehlern. Der Nutzer committet nach dem Windows-Test.</p>
+</article>
+<article id="P-003" class="entry problems" data-type="problems" data-status="offen" data-time="2026-12-14T19:50:04+01:00" data-refs="">
+  <h3>P-003 · Fensterabnahmen offen</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <p>Viele Funktionen sind nur per Test oder im Browser geprüft (☑️ in <code>.claude/VISUTEX_IMPLEMENTATION.md</code>).</p>
+</article>
+<article id="P-004" class="entry problems" data-type="problems" data-status="offen" data-time="2026-12-14T19:50:04+01:00" data-refs="D-008">
+  <h3>P-004 · Sehr große Dateien und Funktionen</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <p>Gemessen 2026-12-14: <code>App.css</code> 5271, <code>core/import.rs</code> 4471, <code>core/export.rs</code> 3963, <code>lib.rs</code> 2788 Zeilen; Funktionen <code>SlideEditor</code> ≈ 1500, <code>Workspace</code> ≈ 1060 Zeilen.</p>
+</article>
+<article id="P-005" class="entry problems" data-type="problems" data-status="behoben" data-time="2026-12-14T20:15:20+01:00" data-refs="">
+  <h3>P-005 · useEditor überschrieb Editor-Attribute</h3>
+  <time datetime="2026-12-14T20:15:20+01:00">2026-12-14 20:15:20+01:00</time>
+  <p>Symptom: <code>spellcheck</code>/<code>lang</code> blieben auf den Startwerten. Ursache: <code>useEditor</code> setzt seine Optionen bei jedem Rendern neu. Lösung: <code>attributes</code> als Funktion (<code>src/App.tsx</code>).</p>
+</article>
+<article id="P-006" class="entry problems" data-type="problems" data-status="offen" data-time="2026-12-14T20:31:21+01:00" data-refs="">
+  <h3>P-006 · Fußzeile auf dunklen Folien unsichtbar</h3>
+  <time datetime="2026-12-14T20:31:21+01:00">2026-12-14 20:31:21+01:00</time>
+  <p>Der Folienmaster setzt Fußzeile und feste Texte in der Textfarbe des Designs; auf einer Folie mit dunklem eigenen Hintergrund sind sie nicht lesbar (Editor und PDF).</p>
+</article>
+<article id="P-007" class="entry problems" data-type="problems" data-status="behoben" data-time="2026-12-14T20:38:17+01:00" data-refs="P-006">
+  <h3>P-007 · Fußzeile auf dunklen Folien: behoben</h3>
+  <time datetime="2026-12-14T20:38:17+01:00">2026-12-14 20:38:17+01:00</time>
+  <p>Dunkle Folien (wahrgenommene Helligkeit) setzen Fußzeile und feste Texte weiß (Export: <code>\vtxmastercolor</code>; Editor entsprechend).</p>
+</article>
+<article id="P-008" class="entry problems" data-type="problems" data-status="behoben" data-time="2026-12-14T20:42:28+01:00" data-refs="D-007">
+  <h3>P-008 · Absturz durch TeX-Läufe im App-Prozess</h3>
+  <time datetime="2026-12-14T20:42:28+01:00">2026-12-14 20:42:28+01:00</time>
+  <p>Symptom: SIGABRT beim Serienbrief in der echten App. Ursache: Tectonic behält globalen Zustand; Vorschauen, Diagramme, Serienbriefe und Handzettel liefen im App-Prozess. Lösung: <code>compile::compile</code> nutzt den Setz-Dienst. Die Kompiliertests liefen im Testprozess und sahen den Fehler nicht.</p>
+</article>
+<article id="P-009" class="entry problems" data-type="problems" data-status="gelöst" data-time="2026-12-15T13:30:47+01:00" data-refs="T-0011">
+  <h3>P-009 · Mitgeliefertes glossaries (2020) kennt docdef nicht und verbietet Einträge im Körper bei noidx</h3>
+  <time datetime="2026-12-15T13:30:47+01:00">2026-12-15 13:30:47+01:00</time>
+  <dl><dt>Symptom</dt><dd>Kompilierfehler „Unknown option docdef“ und „Glossary entries must be defined in the preamble“.</dd><dt>Ursache</dt><dd>Paketfassung 2020/03/19 (v4.46) im TeX-Bundle; mit <code>\makenoidxglossaries</code> sind Definitionen nur in der Präambel erlaubt.</dd><dt>Lösung</dt><dd>Der Export schreibt die <code>\newglossaryentry</code>-Zeilen in die erzeugte Präambel (<code>Usage.glossary_definitions</code>).</dd><dt>Lerneffekt</dt><dd>Paketoptionen am mitgelieferten Bundle prüfen, nicht an der Handbuchversion.</dd></dl>
+</article>
+<article id="P-010" class="entry problems" data-type="problems" data-status="gelöst" data-time="2026-12-15T15:36:51+01:00" data-refs="P-008">
+  <h3>P-010 · Absturz der TeX-Engine bei ungespeichertem Dokument mit Bild</h3>
+  <time datetime="2026-12-15T15:36:51+01:00">2026-12-15 15:36:51+01:00</time>
+  <dl><dt>Symptom</dt><dd>Kompilieren eines neuen, ungespeicherten Dokuments mit Bild: „Die TeX-Engine wurde unerwartet beendet“ (Panik in tectonic_bridge_core, index out of bounds in output_close).</dd><dt>Ursache</dt><dd>Ohne Projektordner entfiel die Ersetzung fehlender Bilder durch Platzhalter (prepare.rs); eine nicht gefundene Bilddatei bringt die PDF-Ausgabe der Engine zum Absturz. Eingebettete Bilder (Zwischenablage) wurden ohne Ordner gar nicht geschrieben.</dd><dt>Lösung</dt><dd>prepare_for_engine ersetzt fehlende Bilder immer; ungespeicherte Dokumente mit eingebetteten Bildern bekommen einen Arbeitsordner (lib.rs unsaved_root). Regressionstest drawings_and_tiny_embedded_image_compile, Fensterszenario „Zeichnung, Schaltung und Bild“.</dd><dt>Lerneffekt</dt><dd>Die Fensterprüfung findet Fehler, die Rust-Tests im Testprozess nicht sehen (Setz-Dienst als eigener Prozess).</dd></dl>
+</article>
+<article id="P-011" class="entry problems" data-type="problems" data-status="gelöst" data-time="2026-12-15T15:36:51+01:00" data-refs="P-010">
+  <h3>P-011 · Nacheinander eingefügte Blöcke ersetzten sich gegenseitig</h3>
+  <time datetime="2026-12-15T15:36:51+01:00">2026-12-15 15:36:51+01:00</time>
+  <dl><dt>Symptom</dt><dd>Titelseite, Seitenumbruch, Inhaltsverzeichnis nacheinander einfügen: nur der letzte Block blieb.</dd><dt>Ursache</dt><dd>Ein eingefügter Atom-Block bleibt markiert; die nächste Einfügung ersetzte die Markierung.</dd><dt>Lösung</dt><dd>ribbonActions.insertContent fügt hinter einem markierten Block ein.</dd></dl>
+</article>
+<article id="P-012" class="entry problems" data-type="problems" data-status="gelöst" data-time="2026-12-15T15:36:51+01:00" data-refs="P-011">
+  <h3>P-012 · Reiter im Menüband nahm dem Text den Fokus (erstes Leerzeichen ging verloren)</h3>
+  <time datetime="2026-12-15T15:36:51+01:00">2026-12-15 15:36:51+01:00</time>
+  <dl><dt>Symptom</dt><dd>Reiter anklicken, dann tippen: ein Leerzeichen landete beim Reiter statt im Text (zeitabhängig).</dd><dt>Lösung</dt><dd>onMouseDown preventDefault bei den Reitern, wie bei den Schaltflächen.</dd></dl>
+</article>
+<article id="P-013" class="entry problems" data-type="problems" data-status="gelöst" data-time="2026-12-15T15:36:51+01:00" data-refs="P-012">
+  <h3>P-013 · Fremddokument: beim Speichern kamen Leerzeilen um den Dokumentkörper hinzu; große Schaltflächen schnitten lange Wörter ab</h3>
+  <time datetime="2026-12-15T15:36:51+01:00">2026-12-15 15:36:51+01:00</time>
+  <dl><dt>Lösung</dt><dd>Einstellungen bodyStart/bodyEnd merken den Leerraum nach \\begin{document} und vor \\end{document} (core::export::body_margins); CSS max-width der großen Schaltflächen 112 px. Tests: abstand_um_den_dokumentkoerper_bleibt_erhalten, Szenarien Datei und Aussehen.</dd></dl>
+</article>
+<article id="P-014" class="entry problems" data-type="problems" data-status="gelöst" data-time="2026-12-15T17:47:37+01:00" data-refs="">
+  <h3>P-014 · Kopf- und Fußzeile (mit Seitenzahl) verschwanden bei schmalen Seitenrändern</h3>
+  <time datetime="2026-12-15T17:47:37+01:00">2026-12-15 17:47:37+01:00</time>
+  <dl><dt>Symptom</dt><dd>Mit dem Randvorschlag „Schmal“ (12,7 mm) und aktivierter Kopf-/Fußzeile stand die Kopfzeile am Seitenrand, Fußzeile und Seitenzahl fehlten im PDF.</dd><dt>Ursache</dt><dd>Kopf- und Fußzeile liegen im Seitenrand; der war kleiner als Kopfhöhe plus Abstand.</dd><dt>Lösung</dt><dd>geometry bekommt includehead/includefoot, wenn oberer bzw. unterer Rand unter 22 mm liegt (preamble.rs). Test narrow_margins_keep_header_and_footer_on_the_page, Szenario „Kopfzeile erscheint im PDF“.</dd></dl>
+</article>
+<article id="P-015" class="entry problems" data-type="problems" data-status="gelöst" data-time="2026-12-15T17:47:37+01:00" data-refs="">
+  <h3>P-015 · Barrierefreiheit: Akzentfarbe als Text zu kontrastarm, Tastaturfokus unsichtbar</h3>
+  <time datetime="2026-12-15T17:47:37+01:00">2026-12-15 17:47:37+01:00</time>
+  <dl><dt>Symptom</dt><dd>Aktiver Reiter (Akzentblau auf dunklem Grund) 2,7 : 1 statt 4,5 : 1; fokussierte Schaltflächen ohne sichtbaren Rahmen.</dd><dt>Lösung</dt><dd>--accent-text wird aus der Akzentfarbe passend zum Hintergrund berechnet (src/accentText.ts, Test accent-text.test.mjs); globale :focus-visible-Regel. Szenario „Barrierefreiheit“ prüft Namen, Dialoge (role/aria-modal), Kontrast, Fokus-Regeln.</dd></dl>
+</article>
+<article id="P-016" class="entry problems" data-type="problems" data-status="gelöst" data-time="2026-12-18T15:32:50+01:00" data-refs="">
+  <h3>P-016 · Drehen-Schaltfläche rechnete mit veraltetem Winkel (schnelle Doppelklicks)</h3>
+  <time datetime="2026-12-18T15:32:50+01:00">2026-12-18 15:32:50+01:00</time>
+  <dl><dt>Symptom</dt><dd>Rechts, Rechts, Links drehen ergab nicht 90°.</dd><dt>Ursache</dt><dd>Der Winkel kam aus der zuletzt gezeichneten Menüleiste, nicht aus dem Dokument.</dd><dt>Lösung</dt><dd>Beim Klick wird der aktuelle Winkel aus dem Editor gelesen. Szenario „Bild drehen, zuschneiden und zurücksetzen“.</dd></dl>
+</article>
+<!-- ENTRIES-END -->
+</main>
+<script>const f=document.getElementById('filter');if(f)f.addEventListener('input',()=>{const q=f.value.toLowerCase();for(const e of document.querySelectorAll('.entry'))e.hidden=!e.textContent.toLowerCase().includes(q);});</script>
+</body>
+</html>

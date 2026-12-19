@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisuTeX – Testläufe</title>
+<style>body{font:15px/1.55 system-ui,sans-serif;margin:0;background:#fff;color:#1f2328}
+nav{display:flex;flex-wrap:wrap;gap:14px;padding:10px 20px;border-bottom:1px solid #d0d7de;position:sticky;top:0;background:inherit}
+nav a{color:#0969da;text-decoration:none}nav a[aria-current]{font-weight:600}
+main{max-width:960px;margin:0 auto;padding:20px}
+input#filter{width:100%;box-sizing:border-box;padding:8px;margin-bottom:16px;border:1px solid #d0d7de;border-radius:6px;background:inherit;color:inherit}
+article{border:1px solid #d0d7de;border-radius:8px;padding:4px 16px;margin:0 0 14px}
+article time{font-size:12px;opacity:.65}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:5px 9px;text-align:left;vertical-align:top}
+code{font-size:13px}dt{font-weight:600;margin-top:6px}dd{margin:0}
+@media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3}nav,input#filter,article,td,th{border-color:#30363d}nav a{color:#4493f8}}</style>
+</head>
+<body>
+<nav><a href="index.html">Start</a><a href="brain.html">Kerngedächtnis</a><a href="architecture.html">Aufbau</a><a href="decisions.html">Entscheidungen</a><a href="problems.html">Probleme</a><a href="tests.html" aria-current="page">Testläufe</a><a href="reviews.html">Reviews</a><a href="journal.html">Journal</a><a href="prompts.html">Prompts</a></nav>
+<main>
+<h1>Testläufe</h1>
+<p>Befehl, Ergebnis, Lücken und Urteil je Lauf.</p>
+<input id="filter" type="search" placeholder="Einträge filtern …" aria-label="Einträge filtern">
+<article id="T-0001" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-14T19:50:04+01:00" data-refs="">
+  <h3>T-0001 · Erster Gesamtlauf mit run-all.mjs</h3>
+  <time datetime="2026-12-14T19:50:04+01:00">2026-12-14 19:50:04+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs</code> (Linux, CachyOS)</dd><dt>Ergebnis</dt><dd>Typprüfung, Übersetzungen, Format ok; Frontend 174 bestanden; Rust 505 bestanden, 0 fehlgeschlagen, 26 übersprungen.</dd><dt>Nicht getestet</dt><dd>Echte TeX-Läufe (<code>--voll</code>), Fenster der App, Windows.</dd><dt>Urteil</dt><dd>Eingeschränkt: Logik gut abgedeckt, Oberfläche nicht.</dd></dl>
+</article>
+<article id="T-0002" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-14T19:58:00+01:00" data-refs="">
+  <h3>T-0002 · Gesamtlauf nach Folienobjekten und Prüfungen</h3>
+  <time datetime="2026-12-14T19:58:00+01:00">2026-12-14 19:58:00+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs</code>; zusätzlich Folien-Kompiliertest mit Diagramm, Schaltung, Tabelle und Master.</dd><dt>Ergebnis</dt><dd>174 Frontend- und 509 Rust-Tests bestanden, Übersetzungen und Format ok; Kompiliertest ok, Seite angesehen.</dd><dt>Nicht getestet</dt><dd>Echtes App-Fenster, Windows; Fehlalarmquote der Stilprüfung an echten Texten; Diagramm/Skizze im Folien-Editor nur per Kompiliertest (Vorschau braucht die Desktop-App).</dd><dt>Urteil</dt><dd>Eingeschränkt.</dd></dl>
+</article>
+<article id="T-0003" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-14T20:05:09+01:00" data-refs="">
+  <h3>T-0003 · Gesamtlauf nach den Schreibhilfen</h3>
+  <time datetime="2026-12-14T20:05:09+01:00">2026-12-14 20:05:09+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs</code></dd><dt>Ergebnis</dt><dd>180 Frontend- und 510 Rust-Tests bestanden, Typprüfung, Übersetzungen, Format ok.</dd><dt>Nicht getestet</dt><dd>Echtes Fenster, Windows; Vorschläge nur gegen Beispieldaten im Browser.</dd><dt>Urteil</dt><dd>Eingeschränkt.</dd></dl>
+</article>
+<article id="T-0004" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-14T20:15:20+01:00" data-refs="">
+  <h3>T-0004 · Rechtschreibprüfung</h3>
+  <time datetime="2026-12-14T20:15:20+01:00">2026-12-14 20:15:20+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>run-all.mjs</code>; <code>cargo test --release --lib spell::tests::german -- --ignored</code></dd><dt>Ergebnis</dt><dd>Alles grün; mit de_DE Laden 15 ms, Prüfen 0,2 ms, ein Fehlalarm („Verteilnetz“).</dd><dt>Nicht getestet</dt><dd>Englisch (kein Wörterbuch auf dem System), echtes Fenster, Windows, große Dokumente.</dd><dt>Urteil</dt><dd>Eingeschränkt.</dd></dl>
+</article>
+<article id="T-0005" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-14T20:23:09+01:00" data-refs="">
+  <h3>T-0005 · Export-Formate und Literaturansicht</h3>
+  <time datetime="2026-12-14T20:23:09+01:00">2026-12-14 20:23:09+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs</code></dd><dt>Ergebnis</dt><dd>Alles bestanden; EPUB-Kapitel sind wohlgeformtes XML, <code>mimetype</code> erster unkomprimierter Eintrag.</dd><dt>Nicht getestet</dt><dd><code>epubcheck</code>, Lesegeräte, Export aus dem echten Fenster, MathML-Ausgabe der Oberfläche.</dd><dt>Urteil</dt><dd>Eingeschränkt.</dd></dl>
+</article>
+<article id="T-0006" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-14T20:31:21+01:00" data-refs="">
+  <h3>T-0006 · Serienbriefe und Handzettel</h3>
+  <time datetime="2026-12-14T20:31:21+01:00">2026-12-14 20:31:21+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>run-all.mjs</code>; Kompiliertests <code>slides_compile</code>, <code>serial_letters</code></dd><dt>Ergebnis</dt><dd>Alles grün; Handzettel-Seite angesehen.</dd><dt>Nicht getestet</dt><dd>Echtes Fenster, Windows, große Datendateien, Abbruch während des Setzens.</dd><dt>Urteil</dt><dd>Eingeschränkt.</dd></dl>
+</article>
+<article id="T-0007" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-14T20:38:17+01:00" data-refs="">
+  <h3>T-0007 · Chemie, Druckprüfung, dunkle Folien</h3>
+  <time datetime="2026-12-14T20:38:17+01:00">2026-12-14 20:38:17+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>run-all.mjs</code>; Kompiliertests <code>chemical_formulas</code>, <code>slides_compile</code></dd><dt>Ergebnis</dt><dd>Alles grün, Seiten angesehen.</dd><dt>Nicht getestet</dt><dd>Echtes Fenster, Windows; Auflösungsprüfung nur als Einheitentest.</dd><dt>Urteil</dt><dd>Eingeschränkt.</dd></dl>
+</article>
+<article id="T-0008" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-14T20:42:28+01:00" data-refs="D-007">
+  <h3>T-0008 · Erste Fensterprüfung unter Linux</h3>
+  <time datetime="2026-12-14T20:42:28+01:00">2026-12-14 20:42:28+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/e2e-linux.mjs</code></dd><dt>Ergebnis</dt><dd>11 Schritte bestanden (nach der Korrektur), keine Abstürze. Annahme aus D-007 bestätigt: der Treiber aus <code>webkitgtk-6.0</code> steuert die App.</dd><dt>Nicht getestet</dt><dd>Dateidialoge, Drag &amp; Drop, Speichern/Öffnen, Mehrfenster, AppImage, Windows.</dd><dt>Urteil</dt><dd>Vertrauenswürdig für die geprüften Wege.</dd></dl>
+</article>
+<article id="T-0009" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-14T20:50:50+01:00" data-refs="">
+  <h3>T-0009 · Vollständiger Lauf mit allen TeX-Läufen</h3>
+  <time datetime="2026-12-14T20:50:50+01:00">2026-12-14 20:50:50+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs --voll</code> (Linux)</dd><dt>Ergebnis</dt><dd>182 Frontend-, 522 Rust- und 26 Kompiliertests bestanden; Typprüfung, Übersetzungen, Format ok.</dd><dt>Nicht getestet</dt><dd>Windows, AppImage, Dateidialoge.</dd><dt>Urteil</dt><dd>Vertrauenswürdig für Logik und TeX-Ausgabe.</dd></dl>
+</article>
+<article id="T-0010" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-14T21:02:16+01:00" data-refs="">
+  <h3>T-0010 · ODS, PDF-Vorführung, neue Vorlagen</h3>
+  <time datetime="2026-12-14T21:02:16+01:00">2026-12-14 21:02:16+01:00</time>
+  <dl><dt>Befehle</dt><dd><code>node scripts/test/run-all.mjs</code> (524 Rust, 182 Frontend), <code>cargo test --lib daten::ods -- --include-ignored</code> (echte LibreOffice-Datei), <code>all_templates_compile</code>, <code>node scripts/test/e2e-linux.mjs</code> (13 Schritte).</dd><dt>Ergebnis</dt><dd>alles bestanden.</dd><dt>Nicht getestet</dt><dd>Windows; .ods aus großen Fremddateien; Dateidialoge.</dd><dt>Urteil</dt><dd>Vertrauenswürdig für die geprüften Wege.</dd></dl>
+</article>
+<article id="T-0011" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-15T13:30:47+01:00" data-refs="T-0010">
+  <h3>T-0011 · Glossar F21: Gesamtlauf und Fensterprüfung</h3>
+  <time datetime="2026-12-15T13:30:47+01:00">2026-12-15 13:30:47+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs</code>, <code>node scripts/test/e2e-linux.mjs</code>, <code>cargo test --test compile_pipeline full_document_compiles_and_renders -- --ignored</code></dd><dt>Ergebnis</dt><dd>Rust 529 bestanden (31 übersprungen), Frontend 182, i18n/Typen/Format grün; Fensterprüfung 14 von 14 Schritten.</dd><dt>Aussagekraft</dt><dd>Der Kompiliertest schlug vor der Korrektur rot an (Option <code>docdef</code> unbekannt, Einträge im Körper nicht erlaubt) – die Prüfung ist also empfindlich. Der Fensterschritt liest den gesetzten PDF-Text mit <code>pdftotext</code>. Erster Entwurf des Schritts war zu schwach (alte Vorschau gesehen) und wurde verschärft.</dd><dt>Nicht getestet</dt><dd>Windows; Glossar mit fremden Fremddokumenten (nur synthetisch); Symbolverzeichnis; Glossar-Verzeichnis in Word.</dd><dt>Urteil</dt><dd>vertrauenswürdig für Linux, Windows offen</dd></dl>
+</article>
+<article id="T-0012" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-15T16:29:02+01:00" data-refs="P-010,P-011,P-012,P-013">
+  <h3>T-0012 · Oberflächenszenarien (52 Schritte), Gesamtlauf mit Kompiliertests</h3>
+  <time datetime="2026-12-15T16:29:02+01:00">2026-12-15 16:29:02+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs --voll --fenster</code> (Linux, CachyOS), danach zweimal <code>node scripts/test/e2e-linux.mjs</code></dd><dt>Ergebnis</dt><dd>Typen, 182 Frontend-Tests, i18n, Format grün; Rust 531 bestanden (32 übersprungen); Kompiliertests 27 bestanden; Fensterprüfung 52 von 52 Schritten (14 Grundschritte, 38 Nutzerszenarien), zweimal hintereinander grün.</dd><dt>Aussagekraft</dt><dd>Bedienung mit echten Mausklicks und Tastatur (WebDriver-Aktionen), Prüfung von Dokument, erzeugtem LaTeX und dem Text des gesetzten PDFs (pdftotext). Die Szenarien fanden vier echte Fehler (P-010…P-013), die kein Skripttest sah. Gegenprobe: das Szenario Zeichnung/Bild stürzte vor der Korrektur die Engine ab.</dd><dt>Nicht getestet</dt><dd>Windows; native Datei-/Ordnerdialoge; Drag &amp; Drop; Bilder aus der Zwischenablage; Barrierefreiheit (Screenreader); große Dokumente in der Oberfläche; AppImage. Einzelne Szenarien waren unter hoher Last (direkt nach dem Bauen) einmal flackrig (Tastenfokus) – nach Pausen zwischen Tastenereignissen zweimal stabil.</dd><dt>Urteil</dt><dd>vertrauenswürdig für Linux; Windows in eigener Sitzung nötig</dd></dl>
+</article>
+<article id="T-0013" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-15T18:02:24+01:00" data-refs="P-014,P-015">
+  <h3>T-0013 · Weitere Szenarien und Barrierefreiheit: Gesamtlauf</h3>
+  <time datetime="2026-12-15T18:02:24+01:00">2026-12-15 18:02:24+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs --voll --fenster</code></dd><dt>Ergebnis</dt><dd>Typen, 186 Frontend-Tests, i18n, Format; Rust 532 bestanden; Kompiliertests 27; Fensterprüfung: 14 Grundschritte + 53 Szenarien grün.</dd><dt>Aussagekraft</dt><dd>Zwei weitere echte Fehler gefunden (P-014, P-015). Der Rundlauf mit allen Knotenarten und das Leistungsszenario (Tippen 1,2 s in 85 000 Zeichen) liefen ohne Befund. Kontrast und Fokus werden per Stilregeln geprüft, weil das Testfenster keinen Systemfokus hat.</dd><dt>Nicht getestet</dt><dd>Windows; Screenreader; native Dialoge; Drag &amp; Drop; Zotero/Netz.</dd></dl>
+</article>
+<article id="T-0014" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-18T15:32:50+01:00" data-refs="P-016">
+  <h3>T-0014 · Weitere Funktionen: Gesamtlauf</h3>
+  <time datetime="2026-12-18T15:32:50+01:00">2026-12-18 15:32:50+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs --voll --fenster</code></dd><dt>Ergebnis</dt><dd>Typen, 186 Frontend-Tests, i18n, Format; Rust 535; Kompiliertests 27 (alle Vorlagen inkl. der neuen, Fixture mit Symbol, gedrehtem und zugeschnittenem Bild); Fensterprüfung 14 + 56 Szenarien grün.</dd><dt>Nicht getestet</dt><dd>Windows; Screenreader; Symbolverzeichnis in Word/HTML (nur Text).</dd></dl>
+</article>
+<article id="T-0015" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-18T16:14:12+01:00" data-refs="">
+  <h3>T-0015 · Beamer-Import: Gesamtlauf</h3>
+  <time datetime="2026-12-18T16:14:12+01:00">2026-12-18 16:14:12+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs --voll --fenster</code></dd><dt>Ergebnis</dt><dd>Rust 540, Frontend 187, Kompiliertests 28 (fremdes Beamer-Deck: bytegleicher Rückweg, Überlagerungen, verbatim), Fensterprüfung 14 + 57 Szenarien grün (Beamer-Datei öffnen, Rückfrage, Folien bearbeiten, neue Folie, Vorführen).</dd><dt>Nicht getestet</dt><dd>Beamer-Dokumente mit anderen Themen offline (Bundle hat nur default); sehr große Decks; \frame{…}-Kurzform als eigene Folie (bleibt Text vor der nächsten Folie); Windows.</dd></dl>
+</article>
+<article id="T-0016" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-18T17:13:39+01:00" data-refs="T-0015">
+  <h3>T-0016 · Beamer-Themen im Bundle: Gesamtlauf</h3>
+  <time datetime="2026-12-18T17:13:39+01:00">2026-12-18 17:13:39+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs --voll --fenster</code></dd><dt>Ergebnis</dt><dd>Rust 540, Frontend 187, Kompiliertests 29 (darunter alle Themen: 35 Themen + 34 Teilthemen setzen), Fensterprüfung 14 + 57 Szenarien grün; das Beamer-Szenario nutzt jetzt Madrid.</dd><dt>Aussagekraft</dt><dd>Vorher schlug der Test mit Warsaw, shadow, plain fehl (neuere Beamer-Basis lokal als im Bundle); diese vier Dateien wurden bewusst nicht aufgenommen.</dd><dt>Nicht getestet</dt><dd>Metropolis mit den Fira-Schriften (Rückfall auf Standardschrift); Windows.</dd></dl>
+</article>
+<article id="T-0017" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-18T18:15:12+01:00" data-refs="">
+  <h3>T-0017 · Code-Hervorhebung: Gesamtlauf</h3>
+  <time datetime="2026-12-18T18:15:12+01:00">2026-12-18 18:15:12+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs --voll --fenster</code> sowie erneut <code>e2e-linux.mjs</code></dd><dt>Ergebnis</dt><dd>Rust 540, Frontend 197 (10 neue Tokenizer-Tests), Kompiliertests 29, Fensterprüfung 14 + 59 Szenarien. Im ersten Lauf scheiterte ein Szenario, weil WebDriver ein geschlossenes Fenster verzögert meldete (Test mit Wiederholung abgesichert); der zweite Lauf war vollständig grün.</dd><dt>Nicht getestet</dt><dd>Hervorhebung in Folien-Textfeldern; sehr große Listings (> 60 000 Zeichen werden nicht hervorgehoben); Windows.</dd></dl>
+</article>
+<article id="T-0018" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-18T19:28:12+01:00" data-refs="">
+  <h3>T-0018 · Weitere offene Funktionen: Gesamtlauf</h3>
+  <time datetime="2026-12-18T19:28:12+01:00">2026-12-18 19:28:12+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs --voll --fenster</code>, danach <code>e2e-linux.mjs</code> erneut</dd><dt>Ergebnis</dt><dd>Rust 545, Frontend 198, Kompiliertests 31 (SVG→TikZ, Aufdecken = 3 Seiten), Fensterprüfung 14 + 61 Szenarien grün (SVG, Aufdecken, Vorschau der Beamer-Folie).</dd><dt>Beobachtung</dt><dd>Eine zusätzliche Schaltfläche („SVG als Zeichnung“) schiebt bei 1700 px Fensterbreite andere Knöpfe hinter „Weitere“; der Testtreiber sucht dort jetzt automatisch.</dd><dt>Nicht getestet</dt><dd>Dateidialog von SVG-Import und .oxt (nur Befehle und Rust-Tests); komplexe SVG aus Inkscape/Illustrator; Windows.</dd></dl>
+</article>
+<!-- ENTRIES-END -->
+</main>
+<script>const f=document.getElementById('filter');if(f)f.addEventListener('input',()=>{const q=f.value.toLowerCase();for(const e of document.querySelectorAll('.entry'))e.hidden=!e.textContent.toLowerCase().includes(q);});</script>
+</body>
+</html>

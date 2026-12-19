@@ -1,0 +1,13 @@
+[package]
+name = "visutex-addon"
+version = "0.1.0"
+edition = "2021"
+description = "Mini-SDK für VisuTeX-Add-ons mit Code: NDJSON-Rahmen, JSON-RPC-Nachrichten und Host-Verbindung"
+license = "MIT"
+publish = false
+
+# Eigenständiges Paket (nicht Teil des Workspaces von src-tauri).
+[workspace]
+
+[dependencies]
+serde_json = "1"

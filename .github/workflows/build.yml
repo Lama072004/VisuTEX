@@ -99,6 +99,23 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: echo "VISUTEX_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
+      # R0.3: Das Testfeed-Feature (lokaler Update-Feed) darf nie in CI-/Release-Builds gelangen.
+      # Das Muster wird zusammengesetzt, damit diese Zeilen sich nicht selbst treffen.
+      - name: Kein Testfeed-Feature in CI-Builds
+        shell: bash
+        run: |
+          pattern='update-test''feed'
+          if grep -rnE "$pattern" .github/workflows package.json src-tauri/tauri.conf.json src-tauri/.cargo 2>/dev/null; then
+            echo "::error::Das Feature für den lokalen Update-Feed darf in der CI nicht aktiviert werden"
+            exit 1
+          fi
+          # Auch mehrzeilige default-Listen und indirekte Aktivierung (andere Features, Abhängigkeiten):
+          # die tatsächlich aufgelösten Features des Pakets prüfen.
+          if cargo tree --manifest-path src-tauri/Cargo.toml --depth 0 -f '{p} [{f}]' | grep -E "$pattern"; then
+            echo "::error::Das Testfeed-Feature ist im Standard-Build aktiv (default/indirekt)"
+            exit 1
+          fi
+
       - name: Frontend – Abhängigkeiten, Tests, Build
         run: |
           npm ci
@@ -246,12 +263,135 @@ jobs:
           size=$(stat -c %s "$binary")
           echo "Programmgröße: $size Bytes"
           test "$size" -gt 100000000
+          # R0.4/F41: Dateizuordnung – .desktop-Datei übergibt Dateien (%f/%F/%u/%U) und nennt
+          # die eigenen MIME-Typen; die Paketverwaltung kennt die Endungen (shared-mime-info).
+          if [ "${{ matrix.kind }}" = deb ] || [ "${{ matrix.kind }}" = rpm ]; then
+            desktop=$(grep -il '^Exec=.*visutex' /usr/share/applications/*.desktop | head -n1)
+            test -n "$desktop" || { echo "Keine .desktop-Datei für VisuTeX"; exit 1; }
+            cat "$desktop"
+            grep -Eq '^Exec=.*%[fFuU]' "$desktop" || { echo "Exec= ohne %f/%F: Doppelklick übergäbe keine Datei"; exit 1; }
+            grep -q '^MimeType=.*application/x-visutex-addon' "$desktop" || { echo "MimeType= ohne application/x-visutex-addon"; exit 1; }
+            grep -q '^MimeType=.*application/x-visutex-project' "$desktop" || { echo "MimeType= ohne application/x-visutex-project"; exit 1; }
+            test -f /usr/share/mime/packages/visutex.xml
+            if command -v xdg-mime >/dev/null && command -v update-mime-database >/dev/null; then
+              update-mime-database /usr/share/mime
+              # Inhalt wie echte Dateien (leere Dateien gelten als application/x-zerosize)
+              mkdir -p /tmp/mime && cd /tmp/mime
+              printf 'PK' > probe.vtxaddon
+              printf 'PK' > probe.visutex
+              printf '{}' > probe.vtxslides
+              for probe in probe.vtxaddon:application/x-visutex-addon probe.vtxslides:application/x-visutex-slides probe.visutex:application/x-visutex-project; do
+                file="${probe%%:*}"; expected="${probe#*:}"
+                actual=$(xdg-mime query filetype "$file" || true)
+                echo "$file → $actual"
+                # Hinweis statt Fehler: ohne Desktop-Umgebung fällt xdg-mime teils auf `file` zurück
+                # (kennt keine Endungen). Maßgeblich ist die Prüfung auf einem echten Desktop (R0.4).
+                test "$actual" = "$expected" || echo "::warning::MIME-Typ von $file auf ${{ matrix.image }}: $actual (erwartet $expected)"
+              done
+              cd "$GITHUB_WORKSPACE"
+            else
+              echo "xdg-mime/update-mime-database fehlen im Container – MIME-Abfrage übersprungen"
+            fi
+          fi
           echo "OK: ${{ matrix.image }}"
+
+  # Add-on „MCP-Dienst“ (addons/visutex-mcp): eigenes Programm, NICHT im Installer/AppImage und nicht
+  # in src-tauri gelinkt (Plan R1/R10, B.1/E6). Testet Mini-SDK und Add-on (Linux: Unix-Socket,
+  # SO_PEERCRED; Windows: Named Pipe) und baut das Programm je Ziel; linux-arm64 wird quer gebaut.
+  addon-mcp:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            name: windows-x64
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            name: linux-x64
+          - os: ubuntu-22.04
+            target: aarch64-unknown-linux-gnu
+            name: linux-arm64
+            cross: true
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            addons/sdk-rust/visutex-addon
+            addons/visutex-mcp
+          key: ${{ matrix.target }}
+      - name: Querbau-Linker (linux-arm64)
+        if: matrix.cross
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - name: Mini-SDK – Format, Tests, Clippy
+        if: ${{ !matrix.cross }}
+        working-directory: addons/sdk-rust/visutex-addon
+        run: |
+          cargo fmt --check
+          cargo test
+          cargo clippy --all-targets
+      - name: MCP-Add-on – Format, Tests (Golden, Endpunkt, Ende-zu-Ende), Clippy
+        if: ${{ !matrix.cross }}
+        working-directory: addons/visutex-mcp
+        run: |
+          cargo fmt --check
+          cargo test
+          cargo clippy --all-targets
+      - name: Programm bauen
+        working-directory: addons/visutex-mcp
+        run: |
+          cargo build --release --target ${{ matrix.target }}
+          ext=""
+          if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
+          mkdir -p ../../bin-mcp
+          cp "target/${{ matrix.target }}/release/visutex-mcp$ext" "../../bin-mcp/visutex-mcp-${{ matrix.name }}$ext"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: addon-mcp-bin-${{ matrix.name }}
+          path: bin-mcp/*
+          if-no-files-found: error
+
+  # Ein .vtxaddon mit allen drei Zielen (Manifest enthält nur Plattformen, deren Programm im Paket liegt).
+  addon-mcp-paket:
+    needs: addon-mcp
+    runs-on: ubuntu-24.04  # fest statt ubuntu-latest (wechselt ab 19.10.2026 auf Ubuntu 26)
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: addon-mcp-bin-*
+          path: bin-mcp
+          merge-multiple: true
+      - name: Paket packen
+        run: |
+          chmod +x bin-mcp/visutex-mcp-linux-* || true
+          node scripts/build-addon-mcp.mjs --ohne-bauen --bin bin-mcp
+          ls -la dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: addon-visutex-mcp
+          path: dist/*.vtxaddon
+          if-no-files-found: error
 
   # Release-Entwurf mit allen Paketen – nur für Tags `v…` und nur, wenn alles grün ist.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, latex-engines, linux-distributionen]
+    needs: [build, latex-engines, linux-distributionen, addon-mcp-paket]
     runs-on: ubuntu-24.04  # fest statt ubuntu-latest (wechselt ab 19.10.2026 auf Ubuntu 26)
     permissions:
       contents: write
@@ -260,10 +400,14 @@ jobs:
         with:
           pattern: visutex-*-*
           path: pakete
+      - uses: actions/download-artifact@v7
+        with:
+          name: addon-visutex-mcp
+          path: pakete/addon-mcp
       - name: Dateien sammeln
         run: |
           mkdir -p upload
-          find pakete -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*-setup.exe' -o -name '*.msi' -o -name '*-portable.zip' -o -name '*_windows_x64.exe' \) -exec cp {} upload/ \;
+          find pakete -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*-setup.exe' -o -name '*.msi' -o -name '*-portable.zip' -o -name '*_windows_x64.exe' -o -name '*.vtxaddon' \) -exec cp {} upload/ \;
           ls -la upload
       - uses: softprops/action-gh-release@v3
         with:

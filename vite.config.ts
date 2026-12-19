@@ -25,8 +25,9 @@ export default defineConfig(() => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // 3. tell Vite to ignore watching `src-tauri` und alle Cargo-Ausgaben (`addons/**/target`,
+      //    `docs/addon-beispiel/*/target` – gesperrte .pdb-Dateien ließen den Beobachter sonst abstürzen)
+      ignored: ["**/src-tauri/**", "**/target/**"],
     },
   },
   // Windows nutzt WebView2 (Chromium), macOS/Linux WebKit (WKWebView/WebKitGTK):

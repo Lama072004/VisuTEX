@@ -1,0 +1,24 @@
+{
+  "id": "wortzaehler",
+  "name": "Wortzähler",
+  "version": "1.0.0",
+  "author": "Beispiel",
+  "description": "Zählt die Wörter je Abschnitt und zeigt die Gesamtzahl nach dem Speichern in der Statuszeile.",
+  "apiVersion": "1.0",
+  "run": {
+    "windows": { "command": "py", "args": ["-3", "-u", "${addonDir}/main.py"] },
+    "linux": { "command": "python3", "args": ["-u", "${addonDir}/main.py"] },
+    "env": { "PYTHONIOENCODING": "utf-8" },
+    "start": "onActivate"
+  },
+  "requires": [
+    { "command": "python3", "windowsCommand": "py", "name": "Python 3.8 oder neuer", "hint": "https://www.python.org" }
+  ],
+  "commands": [
+    { "id": "zaehlen", "title": "Wörter zählen", "group": "Text", "icon": "Σ", "places": ["ribbon", "palette"], "mode": "any" }
+  ],
+  "events": ["documentSaved"],
+  "settings": [
+    { "key": "mindestlaenge", "type": "number", "label": "Mindestlänge eines Worts", "default": 1, "min": 1, "max": 50 }
+  ]
+}

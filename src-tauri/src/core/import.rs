@@ -8,8 +8,8 @@
 
 use super::escape::{text_symbol, unicode_for_math_command};
 use super::export::{
-    assign_source_keys, class_has_chapters, option_value, split_document, Exporter, CITE_COMMANDS,
-    QUANTITY_COMMANDS,
+    assign_source_keys, class_has_chapters, option_value, split_document, tracked_options_values,
+    Exporter, TrackedChange, CITE_COMMANDS, QUANTITY_COMMANDS,
 };
 use super::markers;
 use super::preamble::{strip_comments, style_for_bst};
@@ -140,7 +140,7 @@ fn char_at(source: &str, index: usize) -> Option<char> {
     source.get(index..)?.chars().next()
 }
 
-fn byte_at(source: &str, index: usize) -> Option<u8> {
+pub(super) fn byte_at(source: &str, index: usize) -> Option<u8> {
     source.as_bytes().get(index).copied()
 }
 
@@ -204,7 +204,7 @@ fn read_command_name(source: &str, start: usize) -> Option<(&str, usize)> {
     ))
 }
 
-fn skip_spaces(source: &str, position: usize, allow_newline: bool) -> usize {
+pub(super) fn skip_spaces(source: &str, position: usize, allow_newline: bool) -> usize {
     let bytes = source.as_bytes();
     let mut index = position;
     while index < bytes.len()
@@ -490,11 +490,23 @@ struct Marks {
     background: Option<String>,
     font_family: Option<String>,
     font_size: Option<String>,
+    /// Änderung (`\added`/`\deleted`/`\replaced` aus dem Paket `changes`)
+    tracked: Option<TrackedChange>,
+}
+
+fn tracked_json(change: &TrackedChange) -> Value {
+    json!({ "type": "trackedChange", "attrs": {
+        "kind": change.kind, "author": change.author, "comment": change.comment,
+        "group": change.group, "options": change.options,
+    } })
 }
 
 impl Marks {
     fn to_json(&self) -> Vec<Value> {
         let mut list = Vec::new();
+        if let Some(change) = &self.tracked {
+            list.push(tracked_json(change));
+        }
         if let Some(href) = &self.link {
             list.push(json!({ "type": "link", "attrs": { "href": href } }));
         }
@@ -850,7 +862,7 @@ fn set_attr(node: &mut Value, key: &str, value: Value) {
 }
 
 /// Entfernt `{…}`-Gruppen (z. B. aus einer xparse-Argumentspezifikation).
-fn strip_groups(text: &str) -> String {
+pub(super) fn strip_groups(text: &str) -> String {
     let mut depth = 0;
     text.chars()
         .filter(|character| {
@@ -910,6 +922,8 @@ pub struct Importer<'a> {
     has_chapters: bool,
     german_shorthands: bool,
     acronyms: Vec<(String, String, String)>,
+    glossary: Vec<(String, String, String)>,
+    glossary_symbols: Vec<String>,
     warnings: Vec<String>,
     patch: Map<String, Value>,
     placeholders: Vec<Vec<Value>>,
@@ -918,6 +932,11 @@ pub struct Importer<'a> {
     /// In der Präambel definierte Umgebungen (\newtcolorbox, \newenvironment,
     /// \newtheorem …): Name, Anzahl Pflichtargumente, optionales Argument.
     environments: Vec<(String, usize, bool)>,
+    /// Namen, unter denen `\added`/`\deleted`/`\replaced` als Änderungen gelesen werden (Präambel lädt
+    /// `changes`; ggf. mit Präfix `\chadded` …). `None`: eigene Makros – sie bleiben Roh-LaTeX.
+    changes: Option<super::preamble::ChangesNames>,
+    /// Zähler für die Paarkennung von `\replaced`
+    replaced_groups: usize,
 }
 
 /// Umgebungen, deren Inhalt normaler Text ist und die als Container-Knoten
@@ -962,85 +981,33 @@ impl<'a> Importer<'a> {
             has_chapters,
             german_shorthands,
             acronyms: Vec::new(),
+            glossary: Vec::new(),
+            glossary_symbols: Vec::new(),
             warnings: Vec::new(),
             patch: Map::new(),
             placeholders: Vec::new(),
             raw_blocks: 0,
             exporter: Exporter::new(settings, has_chapters),
             environments: Vec::new(),
+            changes: None,
+            replaced_groups: 0,
         }
     }
 
-    /// Sammelt eigene Umgebungen aus der Präambel.
+    /// Lesart der Änderungsbefehle (auch für die Fingerabdrücke des eingebetteten Exporters).
+    fn set_changes(&mut self, names: Option<super::preamble::ChangesNames>) {
+        self.changes = names;
+        self.exporter.changes_names = names.unwrap_or_default();
+    }
+
+    /// Sammelt eigene Umgebungen aus der Präambel (die Erkennung selbst liegt in
+    /// `signatures::environment_definitions`, damit es nur eine Quelle gibt).
     pub fn collect_environments(&mut self, preamble: &str) {
-        let text = strip_comments(preamble);
-        for command in [
-            "\\newtcolorbox",
-            "\\renewtcolorbox",
-            "\\DeclareTColorBox",
-            "\\NewTColorBox",
-            "\\newenvironment",
-            "\\renewenvironment",
-            "\\NewDocumentEnvironment",
-            "\\newtheorem",
-            "\\declaretheorem",
-            "\\newtcbtheorem",
-        ] {
-            let mut offset = 0;
-            while let Some(found) = text[offset..].find(command) {
-                let start = offset + found + command.len();
-                offset = start;
-                if text[start..].starts_with(|c: char| c.is_ascii_alphabetic()) {
-                    continue;
-                }
-                let mut index = skip_spaces(&text, start, true);
-                if byte_at(&text, index) == Some(b'*') {
-                    index = skip_spaces(&text, index + 1, true);
-                }
-                // \newtcolorbox[init options]{name}
-                if byte_at(&text, index) == Some(b'[') {
-                    match read_group(&text, index, b'[', b']') {
-                        Some((_, end)) => index = skip_spaces(&text, end, true),
-                        None => continue,
-                    }
-                }
-                let Some((name, name_end)) = read_group(&text, index, b'{', b'}') else {
-                    continue;
-                };
-                let name = name.trim().to_string();
-                if !super::export::is_environment_name(&name) {
-                    continue;
-                }
-                let after = skip_spaces(&text, name_end, true);
-                let (mandatory, optional) = match command {
-                    "\\newtheorem" | "\\declaretheorem" => (0, true),
-                    "\\newtcbtheorem" => (2, true),
-                    "\\NewDocumentEnvironment" | "\\DeclareTColorBox" | "\\NewTColorBox" => {
-                        // Argumentspezifikation {O{…} m}
-                        let spec = read_group(&text, after, b'{', b'}')
-                            .map(|(spec, _)| spec)
-                            .unwrap_or("");
-                        let spec = strip_groups(spec);
-                        (spec.matches('m').count(), spec.contains(['o', 'O']))
-                    }
-                    _ => {
-                        // \newenvironment{name}[n][default]{…}{…}
-                        let mut count = 0;
-                        let mut optional = false;
-                        if let Some((value, end)) = read_group(&text, after, b'[', b']') {
-                            count = value.trim().parse::<usize>().unwrap_or(0);
-                            if byte_at(&text, skip_spaces(&text, end, true)) == Some(b'[') {
-                                optional = true;
-                                count = count.saturating_sub(1);
-                            }
-                        }
-                        (count, optional)
-                    }
-                };
-                self.environments
-                    .retain(|(existing, _, _)| *existing != name);
-                self.environments.push((name, mandatory, optional));
-            }
+        for definition in super::signatures::environment_definitions(preamble) {
+            self.environments
+                .retain(|(existing, _, _)| *existing != definition.name);
+            self.environments
+                .push((definition.name, definition.mandatory, definition.optional));
         }
     }
 
@@ -1106,6 +1073,27 @@ impl<'a> Importer<'a> {
         }
     }
 
+    /// Merkt sich die `\newglossaryentry` des Quelltextes (für `\gls` im Text).
+    pub fn collect_glossary(&mut self, source: &str) {
+        for entry in super::glossary::raw_entries(source) {
+            if self.glossary.iter().any(|(key, _, _)| *key == entry.key) {
+                continue;
+            }
+            let name = if entry.symbol {
+                // Symbol: Mathe-Code ohne die umgebenden `$`
+                self.glossary_symbols.push(entry.key.clone());
+                entry.name.trim().trim_matches('$').trim().to_string()
+            } else {
+                self.plain_text(&entry.name)
+                    .unwrap_or_else(|| entry.name.trim().to_string())
+            };
+            let description = self
+                .plain_text(&entry.description)
+                .unwrap_or_else(|| entry.description.trim().to_string());
+            self.glossary.push((entry.key, name, description));
+        }
+    }
+
     // --------------------------------------------------------------- Marker
 
     fn bibliography_patch(&mut self) -> Bibliography {
@@ -1168,6 +1156,48 @@ impl<'a> Importer<'a> {
         if !metadata.is_empty() {
             self.patch
                 .insert("metadata".into(), Value::Object(metadata));
+        }
+        // Änderungen nachverfolgen: Autoren (\definechangesauthor) und [final]
+        if super::preamble::loaded_packages(&text).contains("changes") {
+            let mut authors: Vec<Value> = Vec::new();
+            let command = "\\definechangesauthor";
+            let mut offset = 0;
+            while let Some(found) = text[offset..].find(command) {
+                let start = offset + found + command.len();
+                offset = start;
+                let Some((args, end)) = read_arguments(&text, start, "om") else {
+                    continue;
+                };
+                offset = end;
+                let id = args[1].unwrap_or("").trim().to_string();
+                if !super::settings::is_review_author_id(&id)
+                    || authors.iter().any(|author| author["id"] == id.as_str())
+                {
+                    continue;
+                }
+                let options = args[0].unwrap_or("");
+                let name = option_value(options, "name")
+                    .map(|name| latex_to_plain_text(&name).trim().to_string())
+                    .unwrap_or_default();
+                let color = option_value(options, "color")
+                    .map(|color| color.trim().to_string())
+                    .filter(|color| super::settings::is_review_color(color))
+                    .unwrap_or_default();
+                authors.push(json!({ "id": id, "name": name, "color": color }));
+            }
+            let final_markup = text.match_indices("{changes}").any(|(index, _)| {
+                let before = text[..index].trim_end();
+                before.ends_with(']')
+                    && before.rfind('[').is_some_and(|open| {
+                        super::export::split_options(&before[open + 1..before.len() - 1])
+                            .iter()
+                            .any(|option| option == "final")
+                    })
+            });
+            self.patch.insert(
+                "review".into(),
+                json!({ "authors": authors, "markup": if final_markup { "final" } else { "draft" } }),
+            );
         }
     }
 
@@ -1305,6 +1335,13 @@ impl<'a> Importer<'a> {
                     let matches = match simple {
                         Some(command) => markers::same_latex(&inner, command),
                         None if kind == "acronyms" => inner.contains("\\begin{acronym}"),
+                        None if kind == "symbols" => {
+                            inner.contains("\\printnoidxglossary[type=symbols]")
+                        }
+                        None if kind == "glossary" => {
+                            inner.contains("\\printnoidxglossary")
+                                && !inner.contains("type=symbols")
+                        }
                         None if kind == "bibliography" && printbibliography => {
                             inner.starts_with("\\printbibliography")
                         }
@@ -1418,6 +1455,22 @@ impl<'a> Importer<'a> {
                 "auto-bibliography" => {
                     self.read_bibliography_commands(&region.inner);
                     nodes = Some(Vec::new());
+                }
+                crate::core::daten::marker::TABLE => {
+                    let mut parsed = self.parse_blocks(&region.inner);
+                    if !crate::core::daten::marker::attach_table(&mut parsed, data) {
+                        self.warn(
+                            "Eine Datenverknüpfung passt nicht mehr zum Code und wurde entfernt.",
+                        );
+                    }
+                    nodes = Some(parsed);
+                }
+                crate::core::daten::marker::VALUES => {
+                    let mut parsed = self.parse_blocks(&region.inner);
+                    if crate::core::daten::marker::attach_values(&mut parsed, data) > 0 {
+                        self.warn("Ein verknüpfter Wert wurde im Code verändert und ist jetzt normaler Text.");
+                    }
+                    nodes = Some(parsed);
                 }
                 _ => {}
             }
@@ -2487,6 +2540,17 @@ impl<'a> Importer<'a> {
             "widthPercent": 100, "graphicsOptions": "", "placement": "htbp",
         });
         let options = options.trim();
+        // Breite, Drehung und Zuschnitt, wie VisuTeX sie schreibt (Bild drehen/zuschneiden im Menüband)
+        if let Some((factor, angle, crop)) = super::export::parse_image_options(options) {
+            attrs["widthPercent"] = json!((factor * 100.0).round() as i64);
+            if angle != 0 {
+                attrs["rotate"] = json!(angle);
+            }
+            if !crop.is_empty() {
+                attrs["crop"] = json!(crop);
+            }
+            return Some(json!({ "type": "image", "attrs": attrs }));
+        }
         // Eigener Zusatz des Exports (Höhenbegrenzung) – gehört zur Breitenangabe.
         let options = options
             .strip_suffix(super::export::IMAGE_HEIGHT_LIMIT)
@@ -3007,7 +3071,15 @@ impl<'a> Importer<'a> {
         macro_rules! push_node {
             ($node:expr) => {{
                 flush!();
-                result.push($node);
+                let mut node: Value = $node;
+                // Atome (Zitat, Formel, Roh-LaTeX, Zeilenumbruch …) in einer Änderung tragen die
+                // Änderungsmarke mit (Review N2: auch `\\`).
+                if let Some(change) = &marks.tracked {
+                    if node["type"] != "text" {
+                        node["marks"] = json!([tracked_json(change)]);
+                    }
+                }
+                result.push(node);
             }};
         }
         macro_rules! push_raw {
@@ -3286,6 +3358,43 @@ impl<'a> Importer<'a> {
                 index = skip_spaces(source, after, true);
                 continue;
             }
+            // Paket `changes`: \added[…]{neu}, \deleted[…]{alt}, \replaced[…]{neu}{alt}
+            let change_base = self
+                .changes
+                .filter(|_| marks.tracked.is_none())
+                .and_then(|names| names.base_of(&name));
+            if let Some(base) = change_base {
+                let spec = if base == "replaced" { "omm" } else { "om" };
+                if let Some((args, end)) = read_arguments(source, after, spec) {
+                    let options = args[0].unwrap_or("").to_string();
+                    let (author, comment) = tracked_options_values(&options);
+                    let change = |kind: &str, group: &str| TrackedChange {
+                        kind: kind.to_string(),
+                        author: author.clone(),
+                        comment: comment.clone(),
+                        group: group.to_string(),
+                        options: options.clone(),
+                    };
+                    flush!();
+                    if base == "replaced" {
+                        self.replaced_groups += 1;
+                        let group = format!("i{}", self.replaced_groups);
+                        for (index, kind) in [(1, "replacedNew"), (2, "replacedOld")] {
+                            let mut next = marks.clone();
+                            next.tracked = Some(change(kind, &group));
+                            let nested = self.parse_inline(args[index].unwrap_or(""), &next);
+                            result.extend(nested);
+                        }
+                    } else {
+                        let mut next = marks.clone();
+                        next.tracked = Some(change(base, ""));
+                        let nested = self.parse_inline(args[1].unwrap_or(""), &next);
+                        result.extend(nested);
+                    }
+                    index = end;
+                    continue;
+                }
+            }
             let simple = match name.as_str() {
                 "textbf" => Some("bold"),
                 "textit" | "emph" | "textsl" => Some("italic"),
@@ -3478,6 +3587,28 @@ impl<'a> Importer<'a> {
                     );
                     index = end;
                     continue;
+                }
+            }
+            if super::glossary::USE_COMMANDS.contains(&name.as_str())
+                && byte_at(source, after) != Some(b'*')
+            {
+                if let Some((args, end)) = read_arguments(source, after, "m") {
+                    let key = args[0].unwrap_or("").trim().to_string();
+                    let definition = self
+                        .glossary
+                        .iter()
+                        .find(|(existing, _, _)| *existing == key)
+                        .cloned();
+                    // ohne bekannte Definition bleibt der Befehl Roh-LaTeX
+                    if let Some((_, term, description)) = definition {
+                        let mut node = json!({ "type": "glossaryTerm", "attrs": { "key": key, "name": term, "description": description, "command": name } });
+                        if self.glossary_symbols.contains(&key) {
+                            node["attrs"]["symbol"] = json!(true);
+                        }
+                        push_node!(node);
+                        index = end;
+                        continue;
+                    }
                 }
             }
             if name == "verb" {
@@ -4165,6 +4296,30 @@ pub fn infer_settings_from_preamble(preamble: &str) -> Value {
     Value::Object(patch)
 }
 
+/// Unter welchen Namen `\added`/`\deleted`/`\replaced` Änderungen sind: Lädt die Präambel `changes`,
+/// entscheiden deren Optionen (`commandnameprefix=always` → `\chadded` …, so liest VisuTeX auch die
+/// eigene ergänzte `\PassOptionsToPackage`-Zeile; eigene, vorher definierte Makros bleiben bei
+/// `ifneeded` Roh-LaTeX).
+///
+/// Eine **Datei ohne Präambel** (Teildatei eines Projekts, allein geöffnet) zeigt nicht, was `\added`
+/// dort bedeutet – die Makros des Hauptdokuments (`\input{makros}`) sind unbekannt. Sie als Änderungen
+/// zu lesen, ließe „Alle annehmen/ablehnen“ eigenen Inhalt löschen (Review M6 H-1); deshalb bleiben
+/// sie Roh-LaTeX. Änderungen sind dort nur `\chadded`/`\chdeleted`/`\chreplaced` – so schreibt VisuTeX
+/// sie in Teildateien (`core::partial_file`, Review-Nachprüfung M-2). Eingebundene Teildateien
+/// (`core::includes::expand`) liest der Import mit der Präambel des Hauptdokuments, für sie gilt die
+/// Regel oben.
+///
+/// Lädt eine Präambel `changes` nicht sichtbar, gilt dasselbe wie beim Export (`export::changes_naming`):
+/// nur `\chadded` usw. sind Änderungen (z. B. aus einer eingebundenen VisuTeX-Teildatei), eigene `\added`
+/// bleiben Roh-LaTeX.
+fn changes_names(preamble: Option<&str>) -> Option<super::preamble::ChangesNames> {
+    match preamble {
+        Some(preamble) => super::preamble::changes_names(preamble)
+            .or(Some(super::preamble::ChangesNames::ALL_PREFIXED)),
+        None => Some(super::preamble::ChangesNames::ALL_PREFIXED),
+    }
+}
+
 pub fn import_latex(source: &str, settings: &DocumentSettings) -> ImportResult {
     let split = split_document(source);
     let (preamble, body, postamble) = match &split {
@@ -4196,7 +4351,9 @@ pub fn import_latex(source: &str, settings: &DocumentSettings) -> ImportResult {
         None => super::languages::get(&settings.language).german_shorthands,
     };
     let mut importer = Importer::new(settings, has_chapters, german_shorthands);
+    importer.set_changes(changes_names(preamble.as_deref()));
     importer.collect_acronyms(source);
+    importer.collect_glossary(source);
     if let Some(preamble) = &preamble {
         importer.collect_environments(preamble);
         importer.read_preamble_metadata(preamble);
@@ -4233,11 +4390,97 @@ pub fn import_latex(source: &str, settings: &DocumentSettings) -> ImportResult {
     }
     // Fingerabdrücke mit den Einstellungen, die auch beim Export gelten.
     let patched = settings.with_patch(&Value::Object(importer.patch.clone()));
-    assign_source_keys(&mut doc, &patched, has_chapters);
+    // Ohne Präambel (Teildatei) schreibt der Export `\chadded` (`export_with_block_codes_mode`).
+    let key_names = match preamble.as_deref() {
+        Some(preamble) => super::export::changes_naming(Some(preamble)).0,
+        None => super::preamble::ChangesNames::ALL_PREFIXED,
+    };
+    assign_source_keys(&mut doc, &patched, has_chapters, key_names);
     ImportResult {
         doc,
         preamble,
         postamble,
+        has_chapters,
+        settings_patch: Value::Object(importer.patch),
+        warnings: importer.warnings,
+        raw_block_count: importer.raw_blocks,
+    }
+}
+
+/// Importiert ein Fragment (Dokumentblöcke ohne Gerüst) im Kontext eines bestehenden Dokuments: für
+/// die Add-on-API (`core::addon_api::latex_to_blocks`). Wie `import_latex` mit der Präambel des
+/// Dokuments (eigene Umgebungen, Klassen-Kapitel, Quellschlüssel), zusätzlich werden Abkürzungen
+/// aus `context` (dem gesamten LaTeX des Dokuments) gelesen, damit `\ac{…}` ihre Langform behält.
+pub fn import_fragment(
+    fragment: &str,
+    settings: &DocumentSettings,
+    preamble: Option<&str>,
+    context: Option<&str>,
+) -> ImportResult {
+    let has_chapters = match preamble {
+        Some(preamble) => class_has_chapters(preamble),
+        None => settings.has_chapters(),
+    };
+    let german_shorthands = match preamble {
+        Some(preamble) => {
+            let text = strip_comments(preamble);
+            text.find("{babel}").is_some_and(|index| {
+                let before = &text[..index];
+                let options = before
+                    .rfind('[')
+                    .map(|start| &before[start..])
+                    .unwrap_or("");
+                options
+                    .trim_start_matches('[')
+                    .split([',', ']'])
+                    .filter_map(super::languages::from_babel)
+                    .any(|id| super::languages::get(id).german_shorthands)
+            }) || text.contains("{ngerman}")
+        }
+        None => super::languages::get(&settings.language).german_shorthands,
+    };
+    let mut importer = Importer::new(settings, has_chapters, german_shorthands);
+    // Ohne `preamble` hat das Dokument die erzeugte Präambel: `changes` ohne Präfix (wie beim Export).
+    importer.set_changes(match preamble {
+        Some(preamble) => changes_names(Some(preamble)),
+        None => Some(super::preamble::ChangesNames::default()),
+    });
+    if let Some(context) = context {
+        importer.collect_acronyms(context);
+        importer.collect_glossary(context);
+    }
+    importer.collect_acronyms(fragment);
+    importer.collect_glossary(fragment);
+    if let Some(preamble) = preamble {
+        importer.collect_environments(preamble);
+        importer.read_preamble_metadata(preamble);
+    }
+    let content = importer.parse_blocks(fragment);
+    if importer.raw_blocks > 0 {
+        importer.warn(format!(
+            "{} Abschnitt(e) konnten nicht visuell dargestellt werden und bleiben als Roh-LaTeX erhalten.",
+            importer.raw_blocks
+        ));
+    }
+    let mut doc = json!({ "type": "doc", "content": content });
+    if let Some(preamble) = preamble {
+        if let Value::Object(inferred) = infer_settings_from_preamble(preamble) {
+            for (key, value) in inferred {
+                importer.patch.entry(key).or_insert(value);
+            }
+        }
+    }
+    let patched = settings.with_patch(&Value::Object(importer.patch.clone()));
+    assign_source_keys(
+        &mut doc,
+        &patched,
+        has_chapters,
+        super::export::changes_naming(preamble).0,
+    );
+    ImportResult {
+        doc,
+        preamble: preamble.map(str::to_string),
+        postamble: String::new(),
         has_chapters,
         settings_patch: Value::Object(importer.patch),
         warnings: importer.warnings,

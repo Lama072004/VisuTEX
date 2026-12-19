@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Keyboard, Plus, RotateCcw, Search, X } from "lucide-react";
 import {
+  ADDON_CATEGORY,
   SHORTCUT_CATEGORIES,
   SHORTCUT_COMMANDS,
   assignShortcut,
@@ -16,6 +17,7 @@ import {
 } from "./shortcuts";
 import type { ShortcutCommand, ShortcutOverrides } from "./shortcuts";
 import { useLanguage, useT } from "../i18n";
+import { useAddonCommandsContext } from "../addons/useAddonCommands";
 
 type Props = {
   overrides: ShortcutOverrides;
@@ -30,6 +32,10 @@ export function ShortcutsPanel({ overrides, onChange }: Props) {
   const [query, setQuery] = useState("");
   const [recording, setRecording] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
+  // Befehle aktiver Add-ons sind belegbar wie feste Befehle; feste Kürzel gewinnen bei Doppelbelegung
+  const extra = useAddonCommandsContext().shortcutCommands;
+  const commandList = useMemo(() => [...SHORTCUT_COMMANDS, ...extra], [extra]);
+  const categories = extra.length > 0 ? [...SHORTCUT_CATEGORIES, ADDON_CATEGORY] : SHORTCUT_CATEGORIES;
 
   // Aufnahme: den nächsten Tastendruck (mit Modifikatoren) abfangen.
   useEffect(() => {
@@ -44,39 +50,39 @@ export function ShortcutsPanel({ overrides, onChange }: Props) {
       const combo = comboFromEvent(event);
       if (!combo) return;
       setRecording(null);
-      setPending({ id: recording, combo, conflict: conflictFor(combo, overrides, recording), problem: comboProblem(combo) });
+      setPending({ id: recording, combo, conflict: conflictFor(combo, overrides, recording, extra), problem: comboProblem(combo) });
     };
     window.addEventListener("keydown", listener, true);
     return () => window.removeEventListener("keydown", listener, true);
-  }, [recording, overrides]);
+  }, [recording, overrides, extra]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return SHORTCUT_COMMANDS;
-    return SHORTCUT_COMMANDS.filter((command) => {
-      const combos = bindingsFor(command.id, overrides).map((combo) => formatCombo(combo, language).toLowerCase());
+    if (!needle) return commandList;
+    return commandList.filter((command) => {
+      const combos = bindingsFor(command.id, overrides, extra).map((combo) => formatCombo(combo, language).toLowerCase());
       return (
         t(command.label).toLowerCase().includes(needle) ||
         t(command.category).toLowerCase().includes(needle) ||
         combos.some((combo) => combo.includes(needle))
       );
     });
-  }, [query, overrides, language, t]);
+  }, [query, overrides, language, t, commandList, extra]);
 
   const confirmPending = () => {
     if (!pending || pending.problem) return;
-    const current = bindingsFor(pending.id, overrides);
-    onChange(assignShortcut(overrides, pending.id, [...current, pending.combo]));
+    const current = bindingsFor(pending.id, overrides, extra);
+    onChange(assignShortcut(overrides, pending.id, [...current, pending.combo], extra));
     setPending(null);
   };
 
   const removeCombo = (id: string, combo: string) => {
-    onChange(assignShortcut(overrides, id, bindingsFor(id, overrides).filter((entry) => entry !== combo)));
+    onChange(assignShortcut(overrides, id, bindingsFor(id, overrides, extra).filter((entry) => entry !== combo), extra));
   };
 
   const resetCommand = (command: ShortcutCommand) => {
     // Standard wiederherstellen; dabei Standardkombinationen anderen Befehlen wieder abnehmen.
-    onChange(assignShortcut(overrides, command.id, command.defaults));
+    onChange(assignShortcut(overrides, command.id, command.defaults, extra));
   };
 
   const modified = (command: ShortcutCommand) => Object.prototype.hasOwnProperty.call(overrides, command.id);
@@ -110,7 +116,7 @@ export function ShortcutsPanel({ overrides, onChange }: Props) {
               ? t(pending.problem)
               : pending.conflict
                 ? `${t("ist bereits belegt durch")} „${t(pending.conflict.label)}“. ${t("Neu zuweisen?")}`
-                : `${t("für")} „${t(SHORTCUT_COMMANDS.find((command) => command.id === pending.id)?.label ?? "")}“ ${t("übernehmen?")}`}
+                : `${t("für")} „${t(commandList.find((command) => command.id === pending.id)?.label ?? "")}“ ${t("übernehmen?")}`}
           </span>
           {!pending.problem && (
             <button type="button" className="primary small" onClick={confirmPending}>
@@ -120,7 +126,7 @@ export function ShortcutsPanel({ overrides, onChange }: Props) {
           <button type="button" className="small" onClick={() => setPending(null)}>{t("Abbrechen")}</button>
         </div>
       )}
-      {SHORTCUT_CATEGORIES.map((category) => {
+      {categories.map((category) => {
         const commands = filtered.filter((command) => command.category === category);
         if (commands.length === 0) return null;
         return (
@@ -129,7 +135,7 @@ export function ShortcutsPanel({ overrides, onChange }: Props) {
             <table className="shortcut-table">
               <tbody>
                 {commands.map((command) => {
-                  const combos = bindingsFor(command.id, overrides);
+                  const combos = bindingsFor(command.id, overrides, extra);
                   return (
                     <tr key={command.id} className={modified(command) ? "modified" : undefined}>
                       <th scope="row">{t(command.label)}</th>

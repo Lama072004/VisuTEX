@@ -80,13 +80,22 @@ nach dem Herunterladen sofort und auch ganz ohne Internet.
 <p align="center"><img src="docs/screenshots/diagramm.png" alt="Diagramm-Dialog mit Datentabelle, Diagrammart und Vorschau" width="860"></p>
 
 - **Diagramme aus Daten** wie in Word: Säulen, Balken, Linie, Fläche, Punkte, Kreis – Daten eintippen, aus Excel
-  einfügen oder als CSV laden; daraus entsteht `pgfplots`-Code mit Vorschau, per Doppelklick wieder bearbeitbar.
+  einfügen oder aus CSV/Excel verknüpfen (Tabellen und Werte ebenso); daraus entsteht `pgfplots`-Code mit Vorschau, per Doppelklick wieder bearbeitbar.
 
 #### Prüfen vor der Abgabe
 <p align="center"><img src="docs/screenshots/abgabe-check.png" alt="Abgabe-Check mit Hinweisen zu Platzhaltern und fehlender Beschriftung" width="860"></p>
 
 - **Abgabe-Check** (*Überprüfen*): unbekannte Querverweise und Zitate, fehlende Beschriftungen und Bilder, Platzhalter
   wie `TODO`, übersprungene Gliederungsebenen und über den Rand ragender Text – ein Klick springt zur Stelle.
+
+#### Rückmeldungen der Betreuung
+- **Änderungen nachverfolgen** wie in einer Textverarbeitung: Einfügungen und Löschungen werden mit Autor markiert,
+  einzeln oder gesammelt angenommen bzw. abgelehnt. In der `.tex` stehen sie als Befehle des Standardpakets `changes`
+  (`\added`, `\deleted`, `\replaced`) – das Dokument kompiliert weiterhin überall.
+- **PDF-Notizen übernehmen:** Notizen und Markierungen aus einem kommentierten PDF werden dem passenden Absatz
+  zugeordnet und als Randkommentare eingefügt.
+- **Eigene Befehle** fremder Dokumente (und von Add-ons beschriebene Befehle) lassen sich über ein Formular mit
+  beschrifteten Feldern bearbeiten.
 
 #### Versionsverlauf und Vergleich
 <p align="center"><img src="docs/screenshots/versionen.png" alt="Vergleich zweier Fassungen mit hervorgehobenen Wörtern" width="860"></p>

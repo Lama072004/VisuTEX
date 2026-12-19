@@ -186,6 +186,15 @@ pub fn read(dir: &Path, id: &str) -> Result<String, String> {
     files::read_text(&file)
 }
 
+/// Ändernde Zugriffe auf den Index (mehrere Fenster, Sicherung und Speichern) nacheinander.
+static INDEX_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_index() -> std::sync::MutexGuard<'static, ()> {
+    INDEX_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Legt eine Version an (`files`: relativer Pfad → Datei auf der Platte). Ohne Namen und bei
 /// unverändertem Stand passiert nichts (`None`); mit Namen wird dann die letzte Version benannt.
 pub fn snapshot(
@@ -196,6 +205,7 @@ pub fn snapshot(
     name: Option<&str>,
     now_ms: u64,
 ) -> Result<Option<VersionInfo>, String> {
+    let _guard = lock_index();
     let mut index = load_index(dir);
     index.document = document.to_string();
     let name = name.map(str::trim).unwrap_or("").to_string();
@@ -339,6 +349,7 @@ pub fn restore_files(dir: &Path, id: &str, root: &Path) -> Result<Vec<String>, S
 
 /// Benennt eine Version (leerer Name: wieder „automatisch“).
 pub fn rename(dir: &Path, id: &str, name: &str) -> Result<VersionInfo, String> {
+    let _guard = lock_index();
     let mut index = load_index(dir);
     let version = index
         .versions
@@ -353,6 +364,7 @@ pub fn rename(dir: &Path, id: &str, name: &str) -> Result<VersionInfo, String> {
 
 pub fn delete(dir: &Path, id: &str) -> Result<(), String> {
     version_file(dir, id)?;
+    let _guard = lock_index();
     let mut index = load_index(dir);
     index.versions.retain(|version| version.id != id);
     save_index(dir, &index)?;

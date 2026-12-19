@@ -22,6 +22,8 @@ import {
   Maketitle,
   MathBlock,
   PageBreak,
+  DataValue,
+  GlossaryTermNode,
   Quantity,
   RawLatexBlock,
   RawLatexInline,
@@ -37,6 +39,7 @@ import {
   CrossReferenceView,
   DirectoryView,
   EnvironmentBlockView,
+  GlossaryTermView,
   FootnoteView,
   FrontmatterView,
   ImageView,
@@ -46,6 +49,7 @@ import {
   MaketitleView,
   MathBlockView,
   PageBreakView,
+  DataValueView,
   QuantityView,
   RawLatexBlockView,
   RawLatexInlineView,
@@ -54,10 +58,14 @@ import {
   VerticalSpaceView,
 } from "./nodeViews";
 import { Pagination } from "./pagination";
+import { ReactCommitShortcut } from "./reactCommit";
+import { CodeHighlight } from "./codeHighlight";
 import { FormattingMarks } from "./formattingMarks";
 import { SelectionHighlight } from "./selectionHighlight";
+import { Spelling } from "./spellingExtension";
 import { SyncFlash } from "./syncFlash";
 import { CommentLayout } from "./commentLayout";
+import { TrackChanges } from "./trackChangesExtension";
 import { LayoutParagraphs } from "./layoutParagraphs";
 import { SearchReplace } from "./search";
 import { TableCaptions } from "./tableCaptions";
@@ -133,8 +141,10 @@ export function appExtensions(): AnyExtension[] {
       citation: Citation.extend({ addNodeView: () => ReactNodeViewRenderer(CitationView) }),
       footnote: Footnote.extend({ addNodeView: () => ReactNodeViewRenderer(FootnoteView) }),
       acronym: AcronymNode.extend({ addNodeView: () => ReactNodeViewRenderer(AcronymView) }),
+      glossaryTerm: GlossaryTermNode.extend({ addNodeView: () => ReactNodeViewRenderer(GlossaryTermView) }),
       crossReference: CrossReference.extend({ addNodeView: () => ReactNodeViewRenderer(CrossReferenceView) }),
       quantity: Quantity.extend({ addNodeView: () => ReactNodeViewRenderer(QuantityView) }),
+      dataValue: DataValue.extend({ addNodeView: () => ReactNodeViewRenderer(DataValueView) }),
       verticalSpace: VerticalSpace.extend({ addNodeView: () => ReactNodeViewRenderer(VerticalSpaceView) }),
       environmentBlock: EnvironmentBlock.extend({ addNodeView: () => ReactNodeViewRenderer(EnvironmentBlockView) }),
       maketitle: Maketitle.extend({ addNodeView: () => ReactNodeViewRenderer(MaketitleView) }),
@@ -145,11 +155,15 @@ export function appExtensions(): AnyExtension[] {
     TableCaptions,
     Pagination,
     FormattingMarks,
+    CodeHighlight,
     CommentLayout,
     LayoutParagraphs,
     ObjectEditKeys,
     SelectionHighlight,
     SyncFlash,
     ExtraKeys,
+    TrackChanges,
+    Spelling,
+    ReactCommitShortcut,
   ];
 }

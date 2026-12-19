@@ -515,6 +515,9 @@
   outline: none;
   cursor: none;
 }
+.slide-presenter-page {
+  display: block;
+}
 .slide-presenter:hover {
   cursor: default;
 }
@@ -559,4 +562,113 @@
 }
 .slide-back:hover {
   background: rgba(255, 255, 255, 0.15);
+}
+
+/* gesperrte Elemente: gestrichelter Rahmen, keine Anfasser */
+.slide-selection.locked { outline-style: dashed; }
+
+/* Folienmaster */
+.slide-element.decoration { pointer-events: none; }
+.slide-footer { position: absolute; display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; pointer-events: none; white-space: nowrap; line-height: 1.2; }
+.slide-footer span:last-child { text-align: right; }
+.slide-master-bar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--accent-soft); font-size: 13px; }
+.slide-master-bar span { flex: 1; min-width: 0; }
+/* Name unter der Miniatur eines Layouts */
+.slide-thumb-column { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.slide-thumb-name { font-size: 11px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Tabellen und Bilder aus TikZ-Code */
+.slide-table { width: 100%; border-collapse: collapse; table-layout: fixed; border-top: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; line-height: 1.2; }
+.slide-table td { padding: 0.1em 0.5em; overflow-wrap: break-word; vertical-align: top; }
+.slide-table tr.head td { font-weight: 700; border-bottom: 1px solid currentColor; }
+.slide-object-missing { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; border: 1px dashed currentColor; opacity: 0.5; }
+
+/* Beamer-Dokumente: Folie als LaTeX-Code */
+.beamer-thumb {
+  box-sizing: border-box;
+  width: 160px;
+  height: 76px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 11px;
+  overflow: hidden;
+}
+.beamer-thumb code {
+  color: var(--text-muted);
+  font-size: 10px;
+  white-space: normal;
+}
+.beamer-frame {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px;
+  overflow: auto;
+}
+.beamer-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.beamer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.beamer-field > span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.beamer-code {
+  width: 100%;
+  resize: vertical;
+}
+.beamer-before textarea {
+  width: 100%;
+  margin-top: 6px;
+}
+
+/* Aufdecken: Markierung mit der Klicknummer am Element */
+.slide-canvas .slide-element[data-reveal]::after {
+  content: attr(data-reveal);
+  position: absolute;
+  top: -9px;
+  right: -9px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.beamer-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.beamer-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.beamer-preview-error {
+  color: var(--danger);
+  font-size: 12px;
+}
+.beamer-preview-image {
+  max-width: 420px;
+  width: 100%;
+  border: 1px solid var(--border);
+  background: #fff;
 }

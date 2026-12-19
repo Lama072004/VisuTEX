@@ -1,5 +1,39 @@
 # Entwicklung
 
+## Fensterprüfung (Linux)
+
+```bash
+node scripts/test/run-all.mjs --fenster                 # alles: Tests, App bauen, Fensterprüfung
+npm run build && (cd src-tauri && cargo build --features tauri/custom-protocol)   # nur die App bauen
+node scripts/test/e2e-linux.mjs                         # nur die Fensterprüfung
+node scripts/test/e2e-linux.mjs --nur "Tabelle|Glossar"  # nur passende Schritte (Teil des Namens, mit | getrennt)
+```
+
+**Wichtig:** Nach jedem `cargo test` ist `target/debug/visutex` ohne eingebettete Oberfläche gebaut und zeigt nur
+`about:blank` – darum vor der Fensterprüfung immer neu bauen (der Lauf meldet das). Startet die App mit leerem
+Profil über `WebKitWebDriver` (Arch: `webkitgtk-6.0`).
+
+Aufbau (`scripts/test/`):
+
+| Datei | Inhalt |
+|---|---|
+| `e2e-linux.mjs` | Treiber: startet App und WebDriver, führt die Schritte aus, Zeitgrenze je Schritt, Bericht |
+| `e2e-bedienung.mjs` | **Echte Bedienung** über WebDriver-Aktionen: `ui.click` (Maus), `ui.type`/`ui.key` (Tastatur), `ui.fill` (Formularfelder), `ui.ok`, `ui.compile` (Setzen wie mit F5, liefert Fehler und PDF-Text), `ui.reset` |
+| `e2e-schritte.mjs` | Grundschritte (Rust-Befehle in der echten Oberfläche: Export, Serienbrief, Folien, Daten …) |
+| `e2e-szenarien.mjs` | **Nutzerszenarien**: jedes bedient die Oberfläche wie eine Person und prüft Dokument, LaTeX und PDF-Text |
+
+Szenarien (Stand 2026-12-18, 61 Szenarien + 14 Grundschritte): Schreiben/Rückgängig, Format, Überschriften, Listen, Ausrichtung, Tabelle
+(einfügen/bearbeiten), Fußnote/Querverweis, Abkürzung/Glossar, Titelseite/Verzeichnis, Diagramm, Seitenlayout,
+Suchen/Ersetzen, Code-Ansicht (Rundlauf), Änderungen nachverfolgen, Ansicht, Schriftgröße, Formeln (`$…$`), Kommentar,
+Fremddokument öffnen/speichern (Quelltreue), Folien-Editor, Vorspann/Kopfzeile, Farben, Zeichnung/Bild, Versionen,
+Datei-Menü, PDF-Vorschau, Sonderzeichen, Umlaute, Textbearbeitung, Zwischenablage, Klasse/Sprache, Oberflächensprache,
+alle Dokumentvorlagen, Literatur (BibTeX → Zitat → Verzeichnis), Einheit/Box/Abstand/Code/Hyperlink, Doppelklick-Bearbeiten,
+Gliederung, Befehlspalette, Änderungen annehmen/ablehnen, Querformat, eigene Präambel, Kopfzeile, Rundlauf mit allen Knotenarten,
+Leistung (großes Dokument), Barrierefreiheit (Namen, Dialoge, Kontrast, Fokus), Aussehen des Menübands.
+Hilfen beim Entwickeln: `E2E_ABLAUF=1` (jede Bedienung mit Zeit), `E2E_LIMIT=<s>` (Zeitgrenze je Schritt),
+`E2E_STACK=1`, `E2E_BREITE=<px>` (Fensterbreite, Standard 1700). **Nicht testbar** (native Dialoge): Datei-/Ordnerauswahl,
+Drag & Drop, Zwischenablage mit Bildern – dafür gibt es Backend-Tests.
+
 ## Voraussetzungen
 
 | Werkzeug | Zweck |
@@ -27,8 +61,32 @@ cd src-tauri && cargo vcpkg build
 npm run tauri dev        # aus der Projektwurzel: Oberfläche mit Hot-Reload + Rust-Backend
 ```
 
+Linux ohne vcpkg (nur Entwicklung, z. B. Arch): mit den Systembibliotheken (ICU, HarfBuzz, Graphite2, FreeType,
+Fontconfig) und WebKitGTK 4.1 genügt `TECTONIC_DEP_BACKEND=pkg-config npm run tauri dev`.
+
+Linux-Eigenheiten: `src-tauri/build.rs` hält eingebundene Bibliotheken aus den exportierten Symbolen heraus (sonst
+Absturz beim Fensteraufbau, wenn das System ein anderes HarfBuzz hat). `src-tauri/src/linux_grafik.rs` setzt bei
+NVIDIA und im AppImage Grafik-Variablen für WebKitGTK (Modi: `docs/BEDIENUNG.md`, „Linux: Grafikprobleme“).
+Große, gescrollte Flächen bekommen nur kleine Schatten (`--shadow-page` in `src/App.css`): WebKitGTK berechnet weiche
+Schatten bei jedem Bild neu – mit 14 px Unschärfe hinter 19 Seiten fiel das Scrollen auf 7 Bilder je Sekunde.
+
 Nur die Oberfläche im Browser (`npm run dev`, http://localhost:1420) läuft mit Platzhaltern aus `src/devMock.ts` –
 Kompilieren, Dateien und Zotero gibt es nur in der Desktop-App.
+
+## Leistung messen
+
+```bash
+npx vite build --outDir /tmp/visutex-dist
+node scripts/leistung.mjs --dist /tmp/visutex-dist --kopien 10 --drossel 6            # Start, Tippen, Scrollen
+TAURI_ENV_DEBUG=1 npx vite build --outDir /tmp/visutex-dist                            # lesbare Namen für:
+node scripts/leistung.mjs --dist /tmp/visutex-dist --kopien 10 --drossel 6 --profil    # wo geht die Zeit hin?
+node scripts/leistung.mjs --dist /tmp/visutex-dist --kopien 3 --drossel 1 --probe scripts/umbruch-probe.js
+```
+
+Braucht Chrome/Chromium (`CHROME=…`). `?kopien=N` im Browser-Modus hängt das Testdokument N-mal aneinander. Nach
+Änderungen an `src/editor/pagination.ts` die Ausgabe der Umbruch-Probe vorher und nachher vergleichen. Auf große,
+gescrollte Flächen gehören keine weichen Schatten; DOM-Abfragen, die ein Layout erzwingen, gehören nicht in Code, der bei
+jedem Tastendruck läuft.
 
 ## Testen
 
@@ -42,11 +100,21 @@ Kompilieren, Dateien und Zotero gibt es nur in der Desktop-App.
 | `cargo test --lib references -- --ignored` | echte Abfrage per DOI und ISBN (braucht Internet) |
 | `cargo test --test core_roundtrip` | Volltest-Dokument: Export → Import → Export |
 | `cargo test --test foreign_documents` | Fremddokumente (`tests/fixtures/fremd`, optional private `Vorlagen_Test_TEX/`): Round-Trip, Export = Original |
+| `cargo test --test pdf_worker` | echter Kindprozess für fremde PDFs (`visutex --pdf-notizen`): Erfolg, Absturz, Zeitlimit, Überlauf, fremde Ausgabe, Version, Speichergrenze (nur Debug-Build) |
+| `cargo test --test docx_roundtrip` | Word-Dokumente: Fixtures `tests/fixtures/docx/<fall>/` (entpackte XML, Bilder als `.base64`) gegen `erwartet.json`, feindliche Pakete, Export → Rückimport. Erwartung neu schreiben: `VISUTEX_DOCX_AKTUALISIEREN=1` (Diff prüfen!) |
 | `cargo test --test compile_pipeline -- --ignored` | echtes Kompilieren mit dem TeX-Bundle: Volltest-Dokument, TikZ, Fehlermeldungen, Folien, **alle 24 Dokumentsprachen**, SyncTeX (Block ⇄ PDF), alle Diagrammarten (Bilder in `target/visutex-charts-pdf/`) |
+| `cargo test --test compile_pipeline -- --ignored --test-threads=1` | wie oben, aber **einzeln nacheinander** (empfohlen für die Live-PDF-Tests: Setz-Dienst, Hilfsdateien, gekürzte Map, Formatsperre; parallele Läufe verfälschen Zeiten und teilen sich den Formatordner) |
 | `cargo test --test foreign_documents -- --ignored` | alle Fremddokumente kompilieren |
 | `scripts/check-latex-engines.sh` | erzeugtes LaTeX mit pdfLaTeX, XeLaTeX, LuaLaTeX (braucht TeX Live) |
 
 Läuft die App gerade, sperrt sie `target/debug/visutex.exe` – vor `cargo test` beenden.
+
+**Umgebungsvariablen (Live-PDF, nur Entwicklung/Versuche):**
+
+| Variable | Wirkung |
+|---|---|
+| `VISUTEX_PRAEAMBEL_FORMAT=1` | schaltet das vorkompilierte Präambel-Format ein (in der App standardmäßig **aus**, siehe `ARCHITEKTUR.md` Punkt 12) |
+| `R3_FORMAT_STRICT=1` | der Test `precompiled_preamble_format_is_pixel_identical` verlangt „geprüft“ (pixelgleich); ohne die Variable genügt „gesperrt, PDF unverändert“ |
 
 ## VS Code
 
@@ -161,6 +229,18 @@ Lokal: `npm run portable:zip` erzeugt `VisuTeX_<Version>_x64-portable.zip` neben
   - `VISUTEX_UPDATE_FEED=http://127.0.0.1:<Port>/releases.json`: lokale Releases-Liste im GitHub-Format statt GitHub;
     Downloads dürfen dann von `127.0.0.1` kommen (z. B. `python -m http.server`). Zum Testen eine Kopie der EXE mit
     angehängten Bytes als „neue Version“ anbieten und `size`/`digest` (`sha256:…`) eintragen.
+  - **Update-Probelauf mit Release-Build** (ohne Veröffentlichung): `cargo build --release --features update-testfeed`
+    baut eine „Testversion (lokaler Update-Feed)“ (steht dauerhaft in *Datei → Info*; die CI baut das Feature nie und
+    bricht ab, wenn es in `build.yml` auftaucht). Ablauf: (1) Build A (alte Version) installieren, (2) Build B mit höherer
+    `VISUTEX_VERSION` bauen, (3) `node scripts/update-testfeed.mjs --dir <Ordner mit B-Dateien> --version <B>`
+    (Feed + Dateien mit SHA-256; `--selbsttest` prüft das Skript), (4) A mit `VISUTEX_UPDATE_FEED=http://127.0.0.1:8765/releases.json`
+    starten → Info → Nach Updates suchen → Jetzt aktualisieren (MSI: UAC, Neustart mit `--neustart`). Je Weg
+    prüfen: MSI A→B, Setup.exe A→B, einzelne EXE A→B. Echte Prüfung mit GitHub-Release bleibt R0.1/R0.3 nach Freigabe.
+  - Download-Härtung: nur `https://github.com/<Repository>/releases/download/…` und die GitHub-Speicher-Hosts
+    (`objects/release-assets.githubusercontent.com`); jede Weiterleitung wird erneut geprüft; ein unbekanntes
+    Prüfsummenverfahren gilt als nicht bestanden; `update_install` bekommt nur den Dateinamen und holt URL/Größe/Prüfsumme
+    aus der letzten Update-Prüfung. deb/rpm werden nur geladen (Download-Ordner, nie überschreiben) und der
+    Softwareverwaltung übergeben (`xdg-open`) bzw. als Befehl zum Kopieren angezeigt – VisuTeX installiert sie nicht selbst.
   - Ohne Testmodus legt Installieren echte Verknüpfungen und Registry-Einträge an (entfernen über
     *Datei → Info → Deinstallieren …*).
 

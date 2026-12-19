@@ -75,6 +75,18 @@
       }
     },
     {
+      "type": "directoryBlock",
+      "attrs": {
+        "kind": "glossary"
+      }
+    },
+    {
+      "type": "directoryBlock",
+      "attrs": {
+        "kind": "symbols"
+      }
+    },
+    {
       "type": "heading",
       "attrs": {
         "level": 1,
@@ -325,6 +337,46 @@
         },
         {
           "type": "text",
+          "text": ", Glossar "
+        },
+        {
+          "type": "glossaryTerm",
+          "attrs": {
+            "key": "kernel",
+            "name": "Kernel",
+            "description": "Teil des Systems, der die Hardware verwaltet",
+            "command": "gls"
+          }
+        },
+        {
+          "type": "text",
+          "text": " und "
+        },
+        {
+          "type": "glossaryTerm",
+          "attrs": {
+            "key": "kernel",
+            "name": "Kernel",
+            "description": "Teil des Systems, der die Hardware verwaltet",
+            "command": "Glspl"
+          }
+        },
+        {
+          "type": "text",
+          "text": " mit Symbol "
+        },
+        {
+          "type": "glossaryTerm",
+          "attrs": {
+            "key": "omega",
+            "name": "\\omega",
+            "description": "Kreisfrequenz",
+            "command": "gls",
+            "symbol": true
+          }
+        },
+        {
+          "type": "text",
           "text": ", Verweis auf Abbildung "
         },
         {
@@ -555,6 +607,8 @@
         "caption": "Ein eingebettetes Bild (Test)",
         "label": "fig:pixel",
         "widthPercent": 40,
+        "rotate": 90,
+        "crop": "1 1 1 1",
         "placement": "htbp"
       }
     },
@@ -592,7 +646,16 @@
       "type": "table",
       "attrs": {
         "caption": "Messwerte & Ergebnisse",
-        "label": "tab:mess"
+        "label": "tab:mess",
+        "dataLink": {
+          "file": "Daten/messung.csv",
+          "header": true,
+          "format": {
+            "thousands": false,
+            "percent": false
+          },
+          "fingerprint": "0123456789ab"
+        }
       },
       "content": [
         {
@@ -806,6 +869,35 @@
               ]
             }
           ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Gemessen wurden "
+        },
+        {
+          "type": "dataValue",
+          "attrs": {
+            "link": {
+              "file": "Daten/messung.csv",
+              "header": false,
+              "format": {
+                "thousands": false,
+                "percent": false
+              },
+              "fingerprint": "0123456789ab",
+              "range": "B3"
+            },
+            "text": "12,5"
+          }
+        },
+        {
+          "type": "text",
+          "text": " V."
         }
       ]
     },
@@ -4048,6 +4140,132 @@
         {
           "type": "text",
           "text": "Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten. Text in zwei Spalten."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Änderungen: "
+        },
+        {
+          "type": "text",
+          "text": "neu eingefügt",
+          "marks": [
+            {
+              "type": "trackedChange",
+              "attrs": {
+                "kind": "added",
+                "author": "AB",
+                "comment": "Bitte prüfen",
+                "group": "",
+                "options": ""
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " und "
+        },
+        {
+          "type": "text",
+          "text": "gelöscht mit ",
+          "marks": [
+            {
+              "type": "trackedChange",
+              "attrs": {
+                "kind": "deleted",
+                "author": "CD",
+                "comment": "",
+                "group": "",
+                "options": ""
+              }
+            }
+          ]
+        },
+        {
+          "type": "citation",
+          "attrs": {
+            "keys": "knuth1984",
+            "label": "knuth1984",
+            "prenote": "",
+            "postnote": "",
+            "command": "cite"
+          },
+          "marks": [
+            {
+              "type": "trackedChange",
+              "attrs": {
+                "kind": "deleted",
+                "author": "CD",
+                "comment": "",
+                "group": "",
+                "options": ""
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " sowie "
+        },
+        {
+          "type": "text",
+          "text": "fett",
+          "marks": [
+            {
+              "type": "trackedChange",
+              "attrs": {
+                "kind": "replacedNew",
+                "author": "AB",
+                "comment": "",
+                "group": "g1",
+                "options": ""
+              }
+            },
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "Ersatz",
+          "marks": [
+            {
+              "type": "trackedChange",
+              "attrs": {
+                "kind": "replacedNew",
+                "author": "AB",
+                "comment": "",
+                "group": "g1",
+                "options": ""
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "Original",
+          "marks": [
+            {
+              "type": "trackedChange",
+              "attrs": {
+                "kind": "replacedOld",
+                "author": "AB",
+                "comment": "",
+                "group": "g1",
+                "options": ""
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "."
         }
       ]
     },

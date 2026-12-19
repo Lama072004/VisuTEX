@@ -8,7 +8,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Download, FolderOpen, PackageCheck, Trash2 } from "lucide-react";
 import { api, errorText } from "../api";
-import type { SetupStatus, UpdateInfo } from "../api";
+import type { PackageDownload, SetupStatus, UpdateInfo } from "../api";
 import { useT } from "../i18n";
 
 type SetupProps = {
@@ -17,9 +17,11 @@ type SetupProps = {
   onCheckUpdatesChange: (value: boolean) => void;
   /** Ohne Installation weiter (bzw. Deinstallation abgebrochen) */
   onClose: () => void;
+  /** Vor dem Beenden: geänderte Fenster bestätigen lassen und sichern; false = abbrechen */
+  beforeQuit: () => Promise<boolean>;
 };
 
-export function SetupScreen({ status, checkUpdates, onCheckUpdatesChange, onClose }: SetupProps) {
+export function SetupScreen({ status, checkUpdates, onCheckUpdatesChange, onClose, beforeQuit }: SetupProps) {
   const t = useT();
   const windows = status.platform === "windows";
   const existing = status.state?.mode === "installed" ? status.state : null;
@@ -36,6 +38,7 @@ export function SetupScreen({ status, checkUpdates, onCheckUpdatesChange, onClos
   };
 
   const install = async () => {
+    if (!(await beforeQuit())) return;
     setBusy(true);
     setError("");
     try {
@@ -57,6 +60,7 @@ export function SetupScreen({ status, checkUpdates, onCheckUpdatesChange, onClos
   };
 
   const uninstall = async () => {
+    if (!(await beforeQuit())) return;
     setBusy(true);
     setError("");
     try {
@@ -145,13 +149,17 @@ export function SetupScreen({ status, checkUpdates, onCheckUpdatesChange, onClos
   );
 }
 
-type UpdateProps = { info: UpdateInfo; onSkip: () => void; onClose: () => void };
+type UpdateProps = { info: UpdateInfo; onSkip: () => void; onClose: () => void; beforeQuit: () => Promise<boolean> };
 
 /** Neue Version anzeigen, herunterladen und installieren (Neustart). */
-export function UpdateDialog({ info, onSkip, onClose }: UpdateProps) {
+export function UpdateDialog({ info, onSkip, onClose, beforeQuit }: UpdateProps) {
   const t = useT();
   const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [error, setError] = useState("");
+  const [downloaded, setDownloaded] = useState<PackageDownload | null>(null);
+  const [copied, setCopied] = useState(false);
+  // deb/rpm: laden und der Softwareverwaltung übergeben statt selbst zu installieren
+  const isPackage = Boolean(info.asset && /\.(deb|rpm)$/i.test(info.asset.name));
   useEffect(() => {
     let stop: (() => void) | undefined;
     void api.onUpdateProgress(setProgress).then((unlisten) => (stop = unlisten));
@@ -159,6 +167,19 @@ export function UpdateDialog({ info, onSkip, onClose }: UpdateProps) {
   }, []);
   const install = async () => {
     if (!info.asset) return;
+    if (isPackage) {
+      setError("");
+      setProgress({ loaded: 0, total: info.asset.size });
+      try {
+        setDownloaded(await api.updatePackage(info.asset));
+      } catch (failure) {
+        setError(errorText(failure));
+      }
+      setProgress(null);
+      return;
+    }
+    // das Update beendet alle Fenster: ungespeicherte Änderungen nennen und sichern
+    if (!(await beforeQuit())) return;
     setError("");
     setProgress({ loaded: 0, total: info.asset.size });
     try {
@@ -186,6 +207,16 @@ export function UpdateDialog({ info, onSkip, onClose }: UpdateProps) {
             {t("VisuTeX wird dafür beendet. Windows fragt nach Administratorrechten, das Installationsprogramm aktualisiert die Installation im bisherigen Ordner, danach startet VisuTeX neu.")}
           </p>
         )}
+        {isPackage && !downloaded && (
+          <p className="muted">{t("Das Paket wird geladen, geprüft und im Download-Ordner abgelegt. Installiert wird mit der Softwareverwaltung deines Systems.")}</p>
+        )}
+        {downloaded && (
+          <>
+            <p className="muted">{t("Paket gespeichert")}: <code>{downloaded.path}</code></p>
+            <p className="muted">{t("Oder im Terminal installieren")}:</p>
+            <pre className="update-notes">{downloaded.command}</pre>
+          </>
+        )}
         {progress && (
           <div className="update-progress" aria-label={t("Fortschritt")}>
             <div style={{ width: `${percent}%` }} />
@@ -197,9 +228,27 @@ export function UpdateDialog({ info, onSkip, onClose }: UpdateProps) {
           <button type="button" onClick={() => void openUrl(info.page)}>{t("Release-Seite")}</button>
           <button type="button" onClick={onSkip} disabled={Boolean(progress)}>{t("Diese Version überspringen")}</button>
           <button type="button" onClick={onClose} disabled={Boolean(progress)}>{t("Später")}</button>
-          {info.asset && (
+          {downloaded && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.writeText(downloaded.command)
+                    .then(() => setCopied(true))
+                    .catch(() => undefined);
+                }}
+              >
+                {copied ? t("Kopiert") : t("Befehl kopieren")}
+              </button>
+              <button type="button" className="primary" onClick={() => void api.updateOpenPackage().catch((failure) => setError(errorText(failure)))}>
+                {t("Mit Softwareverwaltung installieren")}
+              </button>
+            </>
+          )}
+          {info.asset && !downloaded && (
             <button type="button" className="primary" onClick={() => void install()} disabled={Boolean(progress)}>
-              {t("Jetzt aktualisieren")}
+              {isPackage ? t("Paket laden") : t("Jetzt aktualisieren")}
             </button>
           )}
         </div>

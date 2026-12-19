@@ -7,7 +7,9 @@ import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import type { TrackChangesUi } from "../workspace/useTrackChanges";
 import {
+  AppWindow,
   AlignCenter,
   AlignJustify,
   AlignLeft,
@@ -15,12 +17,22 @@ import {
   Baseline,
   Bold,
   BookA,
+  BookText,
   BookMarked,
   BookmarkPlus,
   BookOpen,
+  BookPlus,
+  SpellCheck2,
   Braces,
   ChartColumn,
+  CheckCheck,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  CircleX,
+  FilePen,
+  FileSpreadsheet,
   CircuitBoard,
   Code2,
   Columns2,
@@ -28,12 +40,16 @@ import {
   Eraser,
   Eye,
   FileDiff,
+  FlaskConical,
   FileText,
   Frame,
   Hash,
   Highlighter,
   History,
   ImagePlus,
+  RotateCcw,
+  RotateCw,
+  Crop,
   Images,
   IndentDecrease,
   IndentIncrease,
@@ -46,6 +62,7 @@ import {
   List,
   ListOrdered,
   ListTree,
+  Maximize2,
   MessageSquare,
   MoveVertical,
   Paperclip,
@@ -61,6 +78,7 @@ import {
   PenTool,
   Pilcrow,
   Play,
+  Plus,
   Presentation,
   Puzzle,
   Radical,
@@ -72,6 +90,7 @@ import {
   SeparatorHorizontal,
   Settings,
   Shapes,
+  FileCode,
   Sigma,
   Square,
   StickyNote,
@@ -86,8 +105,10 @@ import {
   ZoomOut,
 } from "lucide-react";
 import type { DocumentSettings } from "../latex/settings";
-import type { InstalledAddon, RibbonEntry, Snippet } from "../api";
+import type { CommandSignature, InstalledAddon, RibbonEntry, Snippet, WindowDoc } from "../api";
 import { AddonIcon } from "./AddonIcon";
+import { groupCommands, inPlace } from "../addons/addonCommands";
+import { useAddonCommandsContext } from "../addons/useAddonCommands";
 import { useT } from "../i18n";
 import { DOCUMENT_LANGUAGES } from "../latex/languages";
 import { useMathRibbonGroups } from "../math/MathRibbon";
@@ -107,32 +128,41 @@ export type RibbonActions = {
   insertSubfigures: () => void;
   insertTikz: (environment: "tikzpicture" | "circuitikz") => void;
   /** Neue Formel (leer, sofort zum Bearbeiten geöffnet; optional mit Vorlage) */
+  insertChemistry: () => void;
   insertMath: (inline: boolean, template?: string) => void;
   insertLink: () => void;
   insertCrossReference: () => void;
   insertFootnote: () => void;
   insertAcronym: () => void;
+  insertGlossaryTerm: () => void;
   insertRawLatex: () => void;
   insertComment: () => void;
   insertQuantity: () => void;
   insertVerticalSpace: () => void;
   insertEnvironment: (kind: "box" | "columns" | "abstract" | "center" | "minipage" | "custom") => void;
+  /** Eigener Befehl/eigene Umgebung aus der Präambel (R4): Dialog mit leeren Feldern, dann einfügen */
+  insertDocumentCommand: (signature: CommandSignature) => void;
   insertMaketitle: () => void;
   insertAppendix: () => void;
   openSketch: () => void;
   openChart: () => void;
+  insertData: () => void;
+  manageData: () => void;
+  refreshData: () => void;
   insertCodeListing: () => void;
   setTableStyle: (style: "grid" | "booktabs" | "plain") => void;
   /** enumitem-Marke, z. B. `\alph*)`; null = Standard */
   setListFormat: (label: string | null) => void;
   insertSnippet: (snippet: Snippet) => void;
-  insertDirectory: (kind: "contents" | "figures" | "tables" | "acronyms" | "bibliography") => void;
+  insertDirectory: (kind: "contents" | "figures" | "tables" | "acronyms" | "glossary" | "symbols" | "bibliography") => void;
   insertCitation: () => void;
   chooseBibliography: () => void;
   updateSettings: (patch: Partial<DocumentSettings>) => void;
   openDocumentSettings: (section?: string) => void;
   editTableCaption: () => void;
   editImage: () => void;
+  insertSvgDrawing: () => void;
+  cropImage: () => void;
   replaceImage: () => void;
   compile: () => void;
   /** Cursorstelle im PDF zeigen (SyncTeX) */
@@ -144,10 +174,19 @@ export type RibbonActions = {
   compareWithFile: () => void;
   /** Zitat-Dialog mit DOI/ISBN-Suche */
   insertCitationByIdentifier: () => void;
+  openLiterature: () => void;
   openAddons: () => void;
   openShortcuts: () => void;
   openSlides: () => void;
+  /** Fenster (F41): offene Dokumentfenster (`current` = dieses) */
+  listWindows: () => Promise<WindowEntry[]>;
+  focusWindow: (label: string) => void;
+  newWindow: () => void;
+  /** Dieses und das gewählte Fenster je auf eine Bildschirmhälfte */
+  arrangeWithWindow: (label: string) => void;
 };
+
+export type WindowEntry = WindowDoc & { current: boolean };
 
 export type ViewState = {
   zoom: number;
@@ -158,9 +197,15 @@ export type ViewState = {
   /** Formatierungszeichen (¶, ·, ↵) wie „Alle anzeigen“ in Word */
   showMarks: boolean;
   compiling: boolean;
+  /** Fokus-Modus: nur das Dokument */
+  focus?: boolean;
 };
 
 type Props = {
+  /** Dokument enthält verknüpfte Daten */
+  hasDataLinks: boolean;
+  /** Rechtschreibprüfung (System-Wörterbücher) */
+  spelling: { enabled: boolean; available: boolean; toggle: () => void; addDictionary: () => void };
   editor: Editor | null;
   mode: "visual" | "code";
   actions: RibbonActions;
@@ -170,6 +215,12 @@ type Props = {
   addons: InstalledAddon[];
   availableFonts: string[];
   formatPainterActive: boolean;
+  /** Eigene Befehle/Umgebungen des Dokuments (leer: Gruppe „Dokumentbefehle“ entfällt) */
+  documentCommands: CommandSignature[];
+  /** Änderungen nachverfolgen (Registerkarte Überprüfen) */
+  trackChanges?: TrackChangesUi;
+  /** PDF-Notizen eines kommentierten PDFs als Kommentare übernehmen (R2.3) */
+  openPdfNotes?: () => void;
 };
 
 type TabId = "start" | "insert" | "layout" | "references" | "review" | "view" | "table" | "image" | "addons" | "math";
@@ -307,12 +358,14 @@ function Dropdown({
   children,
   large = false,
   swatch,
+  disabled = false,
 }: {
   label: string;
   icon: ReactNode;
   children: (close: () => void) => ReactNode;
   large?: boolean;
   swatch?: string;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
@@ -338,6 +391,7 @@ function Dropdown({
         title={label}
         aria-label={label}
         aria-expanded={open}
+        disabled={disabled}
         onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => {
           // Fest positioniert, damit das Menü nicht vom Ribbon (overflow: hidden) abgeschnitten wird.
@@ -389,9 +443,64 @@ function MenuItem({ label, onClick, icon, hint }: { label: string; onClick: () =
   );
 }
 
+/** Fensterliste (Ansicht › Fenster): beim Öffnen des Menüs frisch abgefragt. */
+function WindowMenu({ actions, close }: { actions: RibbonActions; close: () => void }) {
+  const t = useT();
+  const [windows, setWindows] = useState<WindowEntry[] | null>(null);
+  // nur beim Öffnen abfragen (die Aktionen werden bei jedem Zeichnen neu erzeugt)
+  const list = useRef(actions.listWindows);
+  useEffect(() => {
+    let cancelled = false;
+    void list
+      .current()
+      .then((list) => !cancelled && setWindows(list))
+      .catch(() => !cancelled && setWindows([]));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const title = (entry: WindowEntry) => `${entry.dirty ? "● " : ""}${entry.name || t("Unbenannt")}`;
+  const others = (windows ?? []).filter((entry) => !entry.current);
+  return (
+    <div className="menu-list window-menu">
+      <div className="menu-heading">{t("Offene Fenster")}</div>
+      {windows === null && <div className="menu-heading">{t("Wird geladen …")}</div>}
+      {(windows ?? []).map((entry) => (
+        <button
+          key={entry.label}
+          type="button"
+          className={`menu-item${entry.current ? " active" : ""}`}
+          aria-current={entry.current ? "true" : undefined}
+          title={entry.path ?? entry.slidesPath ?? undefined}
+          onClick={() => {
+            if (!entry.current) actions.focusWindow(entry.label);
+            close();
+          }}
+        >
+          <AppWindow size={16} />
+          <span>{title(entry)}</span>
+        </button>
+      ))}
+      <MenuItem label={t("Neues Fenster")} icon={<Plus size={16} />} onClick={() => { actions.newWindow(); close(); }} />
+      {others.length > 0 && <div className="menu-heading">{t("Nebeneinander anordnen mit")}</div>}
+      {others.map((entry) => (
+        <MenuItem
+          key={`neben-${entry.label}`}
+          label={title(entry)}
+          icon={<Columns2 size={16} />}
+          onClick={() => {
+            actions.arrangeWithWindow(entry.label);
+            close();
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- Ribbon
 
-export function Ribbon({ editor, mode, actions, settings, view, onViewChange, addons, availableFonts, formatPainterActive }: Props) {
+export function Ribbon({ editor, mode, actions, settings, view, onViewChange, addons, availableFonts, formatPainterActive, documentCommands, trackChanges, openPdfNotes, hasDataLinks, spelling }: Props) {
   const t = useT();
   const [tab, setTab] = useState<TabId>("start");
   const state = useEditorState({
@@ -435,6 +544,9 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
     },
   });
 
+  // Befehle aktiver Code-Add-ons (Plan R1 A.4.5): Reiter „Add-ons“, Gruppe = `group`
+  const addonCommands = useAddonCommandsContext();
+  const ribbonCommands = addonCommands.commands.filter((command) => inPlace(command, "ribbon"));
   const addonEntries = addons
     .filter((addon) => addon.enabled)
     .flatMap((addon) =>
@@ -450,7 +562,7 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
     { id: "references", label: t("Referenzen") },
     { id: "review", label: t("Überprüfen") },
     { id: "view", label: t("Ansicht") },
-    ...(addonEntries.length ? [{ id: "addons" as TabId, label: t("Add-ons") }] : []),
+    ...(addonEntries.length || ribbonCommands.length ? [{ id: "addons" as TabId, label: t("Add-ons") }] : []),
     ...(state?.inTable && mode === "visual" ? [{ id: "table" as TabId, label: t("Tabelle"), contextual: true }] : []),
     ...(state?.imageSelected && mode === "visual" ? [{ id: "image" as TabId, label: t("Bild"), contextual: true }] : []),
     ...(state?.mathSelected && mode === "visual" ? [{ id: "math" as TabId, label: t("Formel"), contextual: true }] : []),
@@ -729,14 +841,17 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
         <Button large label={t("Bilder nebeneinander")} icon={<Images size={22} />} title={t("Unterabbildungen: mehrere Bilder mit eigenen Beschriftungen (a), (b) … und gemeinsamer Beschriftung")} disabled={!visual} onClick={actions.insertSubfigures} />
         <Button large label={t("Zeichnung")} icon={<PenTool size={22} />} disabled={!visual} onClick={() => actions.insertTikz("tikzpicture")} />
         <Button large label={t("Schaltung")} icon={<CircuitBoard size={22} />} disabled={!visual} onClick={() => actions.insertTikz("circuitikz")} />
+        <Button large label={t("SVG als Zeichnung")} icon={<FileCode size={22} />} title={t("Eine SVG-Grafik als bearbeitbare TikZ-Zeichnung einfügen (Formen, Kurven, Farben; Verläufe und Bilder werden vereinfacht)")} disabled={!visual} onClick={actions.insertSvgDrawing} />
         <Button large label={t("Skizze")} icon={<Shapes size={22} />} title={t("Skizzier-Werkzeug: Linien, Formen und Bauteile auf einem Raster zeichnen")} disabled={!visual} onClick={actions.openSketch} />
         <Button large label={t("Diagramm")} icon={<ChartColumn size={22} />} title={t("Diagramm aus Daten (Säulen, Linie, Kreis …) – Daten eingeben, aus Excel einfügen oder als CSV laden")} disabled={!visual} onClick={actions.openChart} />
+        <Button large label={t("Aus Datei")} icon={<FileSpreadsheet size={22} />} title={t("Tabelle oder Wert aus einer CSV- oder Excel-Datei – lässt sich später aktualisieren")} disabled={!visual} onClick={actions.insertData} />
       </>
     ));
     add("math", t("Formeln"), (
       <>
         <Button large label={t("Formel")} icon={<Sigma size={22} />} disabled={!visual} onClick={() => actions.insertMath(false)} />
         <Button large label={t("Inline-Formel")} icon={<Radical size={22} />} disabled={!visual} onClick={() => actions.insertMath(true)} />
+        <Button large label={t("Chemie")} icon={<FlaskConical size={22} />} title={t("Chemische Formel oder Reaktion (mhchem)")} disabled={!visual} onClick={actions.insertChemistry} />
         <Dropdown large label={t("Vorlagen")} icon={<span className="addon-icon">∑</span>}>
           {(close) => (
             <div className="math-template-menu">
@@ -819,6 +934,42 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
         </Stack>
       </>
     ));
+    // Eigene Befehle und Umgebungen aus der Präambel (nur wenn das Dokument welche definiert)
+    if (documentCommands.length > 0) {
+      const commands = documentCommands.filter((signature) => signature.kind === "command");
+      const environments = documentCommands.filter((signature) => signature.kind === "environment");
+      add("document-commands", t("Dokumentbefehle"), (
+        <Dropdown large label={t("Eigene Befehle")} icon={<Braces size={22} />}>
+          {(close) => (
+            <div className="menu-list">
+              {commands.length > 0 && <div className="menu-heading">{t("Befehle")}</div>}
+              {commands.map((signature) => (
+                <MenuItem
+                  key={`command-${signature.name}`}
+                  label={`\\${signature.name}`}
+                  hint={signature.body ? signature.body.slice(0, 60) : undefined}
+                  onClick={() => {
+                    if (visual) actions.insertDocumentCommand(signature);
+                    close();
+                  }}
+                />
+              ))}
+              {environments.length > 0 && <div className="menu-heading">{t("Umgebungen")}</div>}
+              {environments.map((signature) => (
+                <MenuItem
+                  key={`environment-${signature.name}`}
+                  label={signature.name}
+                  onClick={() => {
+                    if (visual) actions.insertDocumentCommand(signature);
+                    close();
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </Dropdown>
+      ));
+    }
     // Wie „Meine Add-Ins“ bei Office: Bausteine aktiver Add-ons und Verwaltung
     add("insert-addons", t("Add-ons"), (
       <Dropdown large label={t("Meine Add-ons")} icon={<Puzzle size={22} />}>
@@ -960,6 +1111,14 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
   }
 
   if (activeTab === "references") {
+    if (hasDataLinks) {
+      add("data", t("Daten"), (
+        <>
+          <Button large label={t("Alle aktualisieren")} icon={<RefreshCw size={22} />} disabled={!visual} onClick={actions.refreshData} />
+          <Button large label={t("Verknüpfte Daten")} icon={<FileSpreadsheet size={22} />} disabled={!visual} onClick={actions.manageData} />
+        </>
+      ));
+    }
     add("directories", t("Verzeichnisse"), (
       <>
         <Button large label={t("Inhaltsverzeichnis")} icon={<ListTree size={22} />} disabled={!visual} onClick={() => actions.insertDirectory("contents")} />
@@ -968,6 +1127,8 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
           <Button label={t("Tabellenverzeichnis")} icon={<Table2 size={18} />} disabled={!visual} onClick={() => actions.insertDirectory("tables")} />
           <Button label={t("Abkürzungsverzeichnis")} icon={<BookA size={18} />} disabled={!visual} onClick={() => actions.insertDirectory("acronyms")} />
         </Stack>
+        <Button large label={t("Symbolverzeichnis")} icon={<Sigma size={22} />} title={t("Verzeichnis der Formelzeichen mit Beschreibung")} disabled={!visual} onClick={() => actions.insertDirectory("symbols")} />
+        <Button large label={t("Glossar")} icon={<BookText size={22} />} title={t("Verzeichnis der Glossarbegriffe mit Beschreibung")} disabled={!visual} onClick={() => actions.insertDirectory("glossary")} />
       </>
     ));
     add("citations", t("Zitate und Literatur"), (
@@ -983,6 +1144,7 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
             onClick={actions.insertCitationByIdentifier}
           />
           <Button label={t("Literaturdatei (.bib)")} icon={<FileText size={18} />} onClick={actions.chooseBibliography} />
+          <Button label={t("Literaturansicht")} icon={<Library size={18} />} title={t("Einträge durchsuchen, Duplikate und fehlende Felder finden")} onClick={actions.openLiterature} />
           <select
             className="ribbon-select"
             aria-label={t("Zitierstil")}
@@ -1006,7 +1168,92 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
         <Button label={t("Querverweis")} icon={<BookMarked size={18} />} disabled={!visual} onClick={actions.insertCrossReference} />
         <Button label={t("Fußnote")} icon={<StickyNote size={18} />} disabled={!visual} onClick={actions.insertFootnote} />
         <Button label={t("Abkürzung")} icon={<BookA size={18} />} disabled={!visual} onClick={actions.insertAcronym} />
+        <Button label={t("Glossarbegriff")} icon={<BookText size={18} />} disabled={!visual} onClick={actions.insertGlossaryTerm} />
       </Stack>
+    ));
+  }
+
+  if (activeTab === "review") {
+    add("spelling", t("Rechtschreibung"), (
+      <>
+        <Button large label={t("Rechtschreibung")} icon={<SpellCheck2 size={22} />} title={spelling.available ? t("Unbekannte Wörter unterstreichen") : t("Kein Wörterbuch für diese Sprache gefunden")} active={spelling.enabled} disabled={!visual} onClick={spelling.toggle} />
+        <Button large label={t("Wörterbuch …")} icon={<BookPlus size={22} />} title={t("Hunspell-Wörterbuch (.aff und .dic oder .oxt) hinzufügen")} onClick={spelling.addDictionary} />
+      </>
+    ));
+  }
+  if (activeTab === "review" && trackChanges) {
+    const tc = trackChanges;
+    const none = tc.entries.length === 0 || !visual;
+    add("tracking", t("Nachverfolgung"), (
+      <>
+        <Button
+          large
+          label={t("Änderungen nachverfolgen")}
+          icon={<FilePen size={22} />}
+          active={tc.enabled}
+          disabled={!visual}
+          title={t("Einfügungen und Löschungen markieren wie in einer Textverarbeitung (in der .tex über das Paket changes) – Strg+Umschalt+E")}
+          onClick={tc.toggle}
+        />
+        <Stack>
+          <Dropdown label={t("Annehmen")} icon={<CheckCheck size={16} />} disabled={none}>
+            {(close) => (
+              <>
+                <MenuItem label={t("Diese Änderung annehmen")} onClick={() => { close(); tc.resolveCurrent(true); }} />
+                <MenuItem label={t("Alle Änderungen annehmen")} onClick={() => { close(); tc.resolveAll(true); }} />
+                {tc.authors.map((id) => (
+                  <MenuItem key={id} label={`${t("Alle von")} ${tc.authorName(id)}`} onClick={() => { close(); tc.resolveAuthor(id, true); }} />
+                ))}
+              </>
+            )}
+          </Dropdown>
+          <Dropdown label={t("Ablehnen")} icon={<CircleX size={16} />} disabled={none}>
+            {(close) => (
+              <>
+                <MenuItem label={t("Diese Änderung ablehnen")} onClick={() => { close(); tc.resolveCurrent(false); }} />
+                <MenuItem label={t("Alle Änderungen ablehnen")} onClick={() => { close(); tc.resolveAll(false); }} />
+                {tc.authors.map((id) => (
+                  <MenuItem key={id} label={`${t("Alle von")} ${tc.authorName(id)}`} onClick={() => { close(); tc.resolveAuthor(id, false); }} />
+                ))}
+              </>
+            )}
+          </Dropdown>
+        </Stack>
+        <Stack>
+          <Button label={t("Vorherige Änderung")} icon={<ChevronLeft size={16} />} disabled={none} onClick={() => tc.goto(-1)} />
+          <Button label={t("Nächste Änderung")} icon={<ChevronRight size={16} />} disabled={none} onClick={() => tc.goto(1)} />
+        </Stack>
+        <Stack>
+          <Dropdown label={t("Anzeige")} icon={<Eye size={16} />}>
+            {(close) => (
+              <>
+                <MenuItem label={`${tc.filter === "markup" ? "✓ " : ""}${t("Alle Markierungen")}`} onClick={() => { close(); tc.setFilter("markup"); }} />
+                <MenuItem label={`${tc.filter === "final" ? "✓ " : ""}${t("Endfassung (Löschungen ausblenden)")}`} onClick={() => { close(); tc.setFilter("final"); }} />
+                <MenuItem label={`${tc.filter === "original" ? "✓ " : ""}${t("Original (Einfügungen ausblenden)")}`} onClick={() => { close(); tc.setFilter("original"); }} />
+                <MenuItem
+                  label={`${tc.markup === "final" ? "✓ " : ""}${t("Im PDF nur die Endfassung zeigen")}`}
+                  hint={t("Paketoption final")}
+                  onClick={() => { close(); tc.setMarkup(tc.markup === "final" ? "draft" : "final"); }}
+                />
+              </>
+            )}
+          </Dropdown>
+          <span className="ribbon-note">{tc.entries.length === 1 ? t("1 Änderung") : `${tc.entries.length} ${t("Änderungen")}`}</span>
+        </Stack>
+      </>
+    ));
+  }
+
+  if (activeTab === "review" && openPdfNotes) {
+    add("pdfnotes", t("Rückmeldung"), (
+      <Button
+        large
+        label={t("PDF-Notizen übernehmen …")}
+        icon={<MessageSquare size={22} />}
+        title={t("Notizen und Markierungen aus einem kommentierten PDF als Randkommentare an die passenden Stellen übernehmen")}
+        disabled={!visual}
+        onClick={openPdfNotes}
+      />
     ));
   }
 
@@ -1044,6 +1291,7 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
         <Button large label={t("Navigation")} icon={<PanelLeft size={22} />} active={view.showOutline} onClick={() => onViewChange({ showOutline: !view.showOutline })} />
         <Button large label={t("PDF-Vorschau")} icon={<PanelRight size={22} />} active={view.showPdf} onClick={() => onViewChange({ showPdf: !view.showPdf })} />
         <Button large label={t("Lineal")} icon={<Ruler size={22} />} active={view.showRuler} disabled={mode !== "visual"} onClick={() => onViewChange({ showRuler: !view.showRuler })} />
+        <Button large label={t("Fokus")} icon={<Maximize2 size={22} />} title={t("Nur das Dokument zeigen (Esc beendet)")} active={view.focus} onClick={() => onViewChange({ focus: !view.focus })} />
       </>
     ));
     add("zoom", t("Zoom"), (
@@ -1069,6 +1317,11 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
           onClick={actions.showInPdf}
         />
       </>
+    ));
+    add("windows", t("Fenster"), (
+      <Dropdown large label={t("Fenster")} icon={<AppWindow size={22} />}>
+        {(close) => <WindowMenu actions={actions} close={close} />}
+      </Dropdown>
     ));
     add("extras", t("Extras"), (
       <>
@@ -1150,6 +1403,11 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
 
   if (activeTab === "image") {
     const attrs = editor?.getAttributes("image") ?? {};
+    // der aktuelle Winkel wird beim Klick gelesen (nicht aus der letzten Darstellung): schnelle Doppelklicks zählen beide
+    const rotateImage = (delta: number) => {
+      const current = Number(editor?.getAttributes("image").rotate) || 0;
+      chain()?.updateAttributes("image", { rotate: (((current + delta) % 360) + 360) % 360 || null }).run();
+    };
     add("imagesize", t("Größe"), (
       <Stack>
         <Row>
@@ -1172,6 +1430,14 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
         </Row>
       </Stack>
     ));
+    add("imageedit", t("Bearbeiten"), (
+      <>
+        <Button large label={t("Links drehen")} icon={<RotateCcw size={22} />} onClick={() => rotateImage(-90)} />
+        <Button large label={t("Rechts drehen")} icon={<RotateCw size={22} />} onClick={() => rotateImage(90)} />
+        <Button large label={t("Zuschneiden")} icon={<Crop size={22} />} title={t("Ränder des Bildes abschneiden (in Millimetern)")} onClick={actions.cropImage} />
+        <Button large label={t("Bearbeitung zurücksetzen")} icon={<Eraser size={22} />} disabled={!attrs.rotate && !attrs.crop} onClick={() => chain()?.updateAttributes("image", { rotate: null, crop: "" }).run()} />
+      </>
+    ));
     add("imagecaption", t("Beschriftung"), (
       <>
         <Button large label={t("Beschriftung und Platzierung")} icon={<Pilcrow size={22} />} onClick={actions.editImage} />
@@ -1187,9 +1453,28 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
       list.push(item);
       byGroup.set(item.entry.group, list);
     }
-    for (const [group, items] of byGroup) {
+    const commandGroups = new Map(groupCommands(ribbonCommands).map((entry) => [entry.group, entry.commands]));
+    for (const group of new Set([...byGroup.keys(), ...commandGroups.keys()])) {
+      const items = byGroup.get(group) ?? [];
       add(`addon-${group}`, group, (
         <>
+          {(commandGroups.get(group) ?? []).map((command) => {
+            const reason = addonCommands.reasonFor(command);
+            return (
+              <button
+                key={command.key}
+                type="button"
+                className="ribbon-button large addon-button"
+                title={reason ? `${command.addonName}: ${reason}` : `${command.addonName}: ${command.title}`}
+                disabled={reason !== null}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => addonCommands.run(command)}
+              >
+                <AddonIcon icon={command.icon} icons={command.icons} />
+                <span className="ribbon-button-label">{command.title}</span>
+              </button>
+            );
+          })}
           {items.map(({ entry, icons, snippet }) => (
             <button
               key={`${entry.label}-${snippet.id}`}
@@ -1223,6 +1508,8 @@ export function Ribbon({ editor, mode, actions, settings, view, onViewChange, ad
             role="tab"
             aria-selected={activeTab === entry.id}
             className={`ribbon-tab${activeTab === entry.id ? " active" : ""}${entry.contextual ? " contextual" : ""}`}
+            // der Text behält Fokus und Markierung (wie bei den Schaltflächen): sonst landet das nächste Leerzeichen beim Reiter
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => setTab(entry.id)}
           >
             {entry.label}

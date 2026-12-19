@@ -4,6 +4,8 @@
  * `\teil{a}`), Box-Titel. Nur Darstellung – der LaTeX-Code bleibt unverändert.
  */
 import katex from "katex";
+// \ce{…} für chemische Formeln (mit KaTeX mitgeliefert)
+import "katex/contrib/mhchem";
 import { formatQuantity, siunitxForKatex } from "./siunitx";
 import { documentLanguage } from "./languages";
 

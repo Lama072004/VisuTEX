@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
-  "windows": ["main"],
+  "description": "Capability for all document windows (main and dok-*)",
+  "windows": ["main", "dok-*"],
   "permissions": [
     "core:default",
     "core:window:allow-set-title",

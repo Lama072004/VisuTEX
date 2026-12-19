@@ -1,0 +1,13 @@
+% Synthetisches Fremddokument (Review M6 H-1): eigene \added/\deleted stehen in \input{makros}
+% (ohne Paket changes), die Teildatei kapitel.tex nutzt sie ebenfalls. VisuTeX sieht die Definitionen
+% nicht und darf sie weder als Änderungen lesen noch mit eigenen Änderungen überschreiben.
+\documentclass{article}
+\input{makros}
+
+\begin{document}
+
+Hauptdatei mit \added{eigenem Makro}.
+
+\input{kapitel}
+
+\end{document}

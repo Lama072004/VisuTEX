@@ -1,0 +1,403 @@
+{
+  "doc": {
+    "content": [
+      {
+        "type": "maketitle"
+      },
+      {
+        "attrs": {
+          "level": 1,
+          "numbered": true
+        },
+        "content": [
+          {
+            "text": "Einleitung",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "Ein Absatz mit ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              },
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "fett-kursiv",
+            "type": "text"
+          },
+          {
+            "text": ", ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "Vorlage fett",
+            "type": "text"
+          },
+          {
+            "text": ", ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "underline"
+              }
+            ],
+            "text": "unterstrichen",
+            "type": "text"
+          },
+          {
+            "text": ", H",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "subscript"
+              }
+            ],
+            "text": "2",
+            "type": "text"
+          },
+          {
+            "text": "O, ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "color": "#c00000",
+                  "fontSize": "14pt",
+                  "userSetColor": true
+                },
+                "type": "textStyle"
+              }
+            ],
+            "text": "rot groß",
+            "type": "text"
+          },
+          {
+            "text": " und ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "backgroundColor": "#ffff00"
+                },
+                "type": "textStyle"
+              }
+            ],
+            "text": "markiert",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "lineHeight": "1.5",
+          "textAlign": "center"
+        },
+        "content": [
+          {
+            "text": "Zentriert, ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "href": "https://example.com/a?b=1&c=2"
+                },
+                "type": "link"
+              }
+            ],
+            "text": "ein Link",
+            "type": "text"
+          },
+          {
+            "text": " und kein Link.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "level": 2,
+          "numbered": false
+        },
+        "content": [
+          {
+            "text": "Listen",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Punkt eins",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Unterpunkt",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "listItem"
+                  }
+                ],
+                "type": "bulletList"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Punkt zwei",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "text": "Dazwischen.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Erstens",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "attrs": {
+                  "listOptions": "label=\\alph*)"
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Teil a",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "listItem"
+                  },
+                  {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Teil b",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "listItem"
+                  }
+                ],
+                "type": "orderedList"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Zweitens",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "orderedList"
+      },
+      {
+        "content": [
+          {
+            "text": "Unterbrechung.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "start": 3
+        },
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Drittens (weitergezählt)",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "orderedList"
+      },
+      {
+        "attrs": {
+          "start": 5
+        },
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Neu ab fünf",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "orderedList"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "Ein Zitat.",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "blockquote"
+      },
+      {
+        "attrs": {
+          "indent": 2
+        },
+        "content": [
+          {
+            "text": "Eingerückt",
+            "type": "text"
+          },
+          {
+            "type": "hardBreak"
+          },
+          {
+            "text": "mit Umbruch",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "images": [],
+  "settingsPatch": {
+    "columns": 1,
+    "defaultFontFamily": "Calibri",
+    "defaultFontSize": 11,
+    "language": "ngerman",
+    "margins": {
+      "bottom": 20.0,
+      "left": 25.0,
+      "right": 25.0,
+      "top": 25.0
+    },
+    "metadata": {
+      "author": "Erika Muster",
+      "keywords": "Schutz, Netz",
+      "title": "Bericht über Schutztechnik"
+    },
+    "orientation": "portrait",
+    "paperFormat": "a4",
+    "paragraphStyle": "skip"
+  },
+  "warnings": [
+    "Link mit nicht unterstütztem Ziel als Text übernommen"
+  ]
+}

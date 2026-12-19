@@ -215,6 +215,136 @@ pub fn render_blocks(
     }
 }
 
+/// Gesetzter Block als Rasterbild (Export nach Word).
+pub struct BlockImage {
+    pub png: Vec<u8>,
+    /// Größe in PostScript-Punkten
+    pub width_pt: f32,
+    pub height_pt: f32,
+}
+
+/// Pixel je Punkt für Rasterbilder im Word-Export (216 dpi: scharf im Druck, Datei klein genug).
+const PNG_SCALE: f32 = 3.0;
+
+fn compile_blocks_png(
+    preamble: &str,
+    blocks: &[&str],
+    root: Option<&Path>,
+    search_paths: &[PathBuf],
+    bundle: &BundleConfig,
+) -> Result<Vec<Option<BlockImage>>, String> {
+    let latex = batch_document(preamble, blocks);
+    let latex = format!("{}{latex}", crate::fonts::hint_prefix(&latex));
+    let output = compile(
+        CompileRequest {
+            latex,
+            project_root: root.map(Path::to_path_buf),
+            extra_search_paths: search_paths.to_vec(),
+        },
+        bundle,
+        &mut |_| {},
+    )
+    .map_err(|failure| failure.message)?;
+    let stored = crate::pdf::load(output.pdf)?;
+    let starts = block_pages(&output.aux);
+    let mut images = Vec::with_capacity(blocks.len());
+    for (index, block) in blocks.iter().enumerate() {
+        let image = starts.get(&index).and_then(|&start| {
+            let page = start.checked_sub(1)?;
+            let view = if is_full_page_block(block) {
+                crate::pdf::page_view(&stored, page)?
+            } else {
+                crate::pdf::content_view(&stored, page, 4.0)
+                    .ok()
+                    .flatten()?
+            };
+            let (png, _, _) = crate::pdf::render_region_png(&stored, page, view, PNG_SCALE).ok()?;
+            Some(BlockImage {
+                png,
+                width_pt: view.width,
+                height_pt: view.height,
+            })
+        });
+        images.push(image);
+    }
+    Ok(images)
+}
+
+/// Gesamtzeit für das Setzen der Blöcke beim Word-Export; danach werden fehlerhafte Gruppen nicht
+/// weiter aufgeteilt (die Blöcke kommen als LaTeX-Code in die Word-Datei, mit Hinweis).
+const PNG_TIME_BUDGET: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// LaTeX-Blöcke als PNG setzen (erste Seite je Block, auf den Inhalt zugeschnitten); `None` =
+/// nicht setzbar. Scheitert ein gemeinsamer Lauf, wird die Gruppe **halbiert** (statt jeden Block
+/// einzeln zu setzen): ein fehlerhafter Block unter 80 kostet so etwa 14 statt 80 Läufe. Nach
+/// [`PNG_TIME_BUDGET`] wird nicht weiter geteilt. `progress(fertig, gesamt)` meldet den Stand.
+pub fn render_blocks_png(
+    preamble: &str,
+    blocks: &[String],
+    root: Option<&Path>,
+    search_paths: &[PathBuf],
+    bundle: &BundleConfig,
+    progress: &mut dyn FnMut(usize, usize),
+    cancelled: &dyn Fn() -> bool,
+) -> Vec<Option<BlockImage>> {
+    let started = std::time::Instant::now();
+    let mut compile = |chunk: &[&str]| {
+        // Abgebrochen: nichts mehr setzen (die laufende Gruppe wird noch fertig)
+        if cancelled() {
+            return Err("Abgebrochen".to_string());
+        }
+        if started.elapsed() > PNG_TIME_BUDGET {
+            return Err("Zeitgrenze".to_string());
+        }
+        compile_blocks_png(preamble, chunk, root, search_paths, bundle)
+    };
+    render_in_halves(blocks, &mut compile, progress)
+}
+
+/// Blöcke in Gruppen zu `MAX_BLOCKS` setzen; fehlgeschlagene Gruppen halbieren, bis die
+/// fehlerhaften Blöcke einzeln feststehen (oder `compile` wegen der Zeitgrenze aufgibt).
+fn render_in_halves<T>(
+    blocks: &[String],
+    compile: &mut dyn FnMut(&[&str]) -> Result<Vec<Option<T>>, String>,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Vec<Option<T>> {
+    fn run<T>(
+        chunk: &[&str],
+        compile: &mut dyn FnMut(&[&str]) -> Result<Vec<Option<T>>, String>,
+        done: &mut usize,
+        total: usize,
+        progress: &mut dyn FnMut(usize, usize),
+        out: &mut Vec<Option<T>>,
+    ) {
+        match compile(chunk) {
+            Ok(images) if images.len() == chunk.len() => {
+                out.extend(images);
+                *done += chunk.len();
+                progress(*done, total);
+            }
+            Ok(_) | Err(_) if chunk.len() > 1 => {
+                let (left, right) = chunk.split_at(chunk.len() / 2);
+                run(left, compile, done, total, progress, out);
+                run(right, compile, done, total, progress, out);
+            }
+            _ => {
+                out.push(None);
+                *done += 1;
+                progress(*done, total);
+            }
+        }
+    }
+    let total = blocks.len();
+    let mut out = Vec::with_capacity(total);
+    let mut done = 0;
+    progress(0, total);
+    for chunk in blocks.chunks(MAX_BLOCKS) {
+        let chunk: Vec<&str> = chunk.iter().map(String::as_str).collect();
+        run(&chunk, compile, &mut done, total, progress, &mut out);
+    }
+    out
+}
+
 // ------------------------------------------------------------------ Bilder
 
 #[derive(Clone, Debug, Serialize, Default)]
@@ -246,7 +376,7 @@ fn modified_stamp(path: &Path) -> u64 {
         .unwrap_or_default()
 }
 
-/// Erste Seite einer PDF-Grafik als SVG (zwischengespeichert).
+/// Erste Seite einer PDF-Grafik als SVG (zwischengespeichert; gelesen mit Größengrenze).
 fn pdf_preview(path: &Path) -> Result<String, String> {
     let key = (path.to_path_buf(), modified_stamp(path));
     if let Some(cached) = pdf_cache()
@@ -256,8 +386,7 @@ fn pdf_preview(path: &Path) -> Result<String, String> {
     {
         return Ok(cached.clone());
     }
-    let bytes = std::fs::read(path)
-        .map_err(|error| format!("PDF-Grafik konnte nicht gelesen werden: {error}"))?;
+    let bytes = crate::pathguard::read_limited(path, MAX_PREVIEW_PDF)?;
     let stored = crate::pdf::load(bytes)?;
     let page = stored
         .pages
@@ -279,7 +408,14 @@ fn pdf_preview(path: &Path) -> Result<String, String> {
     Ok(url)
 }
 
-/// Bild wie LaTeX auflösen (für die Anzeige im Editor).
+/// Größte Bilddatei außerhalb des Projektordners, die als `data:`-URL angezeigt wird.
+const MAX_PREVIEW_IMAGE: u64 = 32 * 1024 * 1024;
+/// Größte PDF-Grafik, deren erste Seite als Vorschau gerendert wird.
+const MAX_PREVIEW_PDF: u64 = 100 * 1024 * 1024;
+
+/// Bild wie LaTeX auflösen (für die Anzeige im Editor). Netz- und Gerätepfade aus dem Dokument
+/// werden nie angefasst (`crate::pathguard`); ob die Datei im Projektordner liegt, entscheidet
+/// `canonicalize` (nicht der Text des Pfads). Gelesen wird nur mit Größengrenze.
 pub fn resolve_image(root: &Path, path: &str, preamble: &str) -> ResolvedImage {
     let search = crate::files::graphics_paths(preamble);
     let Some(found) = crate::files::resolve_graphic(root, path, &search) else {
@@ -292,10 +428,16 @@ pub fn resolve_image(root: &Path, path: &str, preamble: &str) -> ResolvedImage {
         .extension()
         .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    let relative = found
-        .strip_prefix(root)
-        .ok()
+    // im Projektordner: bereinigter Pfad unterhalb des (nicht kanonischen) Projektordners, damit
+    // die Freigabe für das Asset-Protokoll zum angefragten Pfad passt
+    let inside = crate::pathguard::relative_inside(root, &found);
+    let relative = inside
+        .as_ref()
         .map(|relative| relative.to_string_lossy().replace('\\', "/"));
+    let found = match &inside {
+        Some(relative) => root.join(relative),
+        None => found,
+    };
     let file = Some(found.display().to_string());
     match extension.as_str() {
         "pdf" => ResolvedImage {
@@ -314,18 +456,20 @@ pub fn resolve_image(root: &Path, path: &str, preamble: &str) -> ResolvedImage {
             // Außerhalb des Projektordners (z. B. ../abbildungen) erlaubt das
             // Asset-Protokoll keinen Zugriff → als data:-URL liefern.
             let data_url = if relative.is_none() {
-                std::fs::read(&found).ok().map(|bytes| {
-                    use base64::Engine;
-                    let mime = if extension == "png" {
-                        "image/png"
-                    } else {
-                        "image/jpeg"
-                    };
-                    format!(
-                        "data:{mime};base64,{}",
-                        base64::engine::general_purpose::STANDARD.encode(bytes)
-                    )
-                })
+                crate::pathguard::read_limited(&found, MAX_PREVIEW_IMAGE)
+                    .ok()
+                    .map(|bytes| {
+                        use base64::Engine;
+                        let mime = if extension == "png" {
+                            "image/png"
+                        } else {
+                            "image/jpeg"
+                        };
+                        format!(
+                            "data:{mime};base64,{}",
+                            base64::engine::general_purpose::STANDARD.encode(bytes)
+                        )
+                    })
             } else {
                 None
             };
@@ -367,6 +511,40 @@ mod tests {
     }
 
     #[test]
+    fn failing_groups_are_halved_not_split_into_single_runs() {
+        let blocks: Vec<String> = (0..80)
+            .map(|index| {
+                if index == 37 {
+                    "FEHLER".to_string()
+                } else {
+                    format!("b{index}")
+                }
+            })
+            .collect();
+        let mut runs = 0;
+        let mut compile = |chunk: &[&str]| {
+            runs += 1;
+            if chunk.contains(&"FEHLER") {
+                Err("Fehler".to_string())
+            } else {
+                Ok(chunk.iter().map(|block| Some(block.to_string())).collect())
+            }
+        };
+        let mut steps = Vec::new();
+        let images = render_in_halves(&blocks, &mut compile, &mut |done, total| {
+            steps.push((done, total))
+        });
+        assert_eq!(images.len(), 80);
+        assert!(images[37].is_none());
+        assert_eq!(images[36].as_deref(), Some("b36"));
+        assert_eq!(images[38].as_deref(), Some("b38"));
+        assert_eq!(images.iter().filter(|image| image.is_none()).count(), 1);
+        assert!(runs <= 16, "{runs} Läufe");
+        assert_eq!(steps.first(), Some(&(0, 80)));
+        assert_eq!(steps.last(), Some(&(80, 80)));
+    }
+
+    #[test]
     fn resolves_images_like_latex() {
         let root = std::env::temp_dir().join(format!("visutex-preview-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -384,5 +562,60 @@ mod tests {
         assert_eq!(via_path.relative.as_deref(), Some("abb/logo.jpg"));
         assert_eq!(resolve_image(&root, "fehlt", "").kind, "missing");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Nachprüfung R2.2 M3: Netzpfade nie anfassen, „im Projekt“ erst nach `canonicalize`,
+    /// absolute lokale Pfade weiter anzeigen, Lesen mit Größengrenze.
+    #[test]
+    fn image_paths_from_foreign_documents_are_guarded() {
+        let base = std::env::temp_dir().join(format!("visutex-preview-m3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("projekt");
+        std::fs::create_dir_all(root.join("abb")).expect("Ordner");
+        std::fs::write(root.join("abb").join("innen.png"), b"png").expect("schreiben");
+        std::fs::write(base.join("aussen.png"), b"aussen").expect("schreiben");
+        // Netzpfade (direkt und als Suchordner): nicht gefunden, ohne Zugriff
+        for path in [
+            r"\\visutex-test-host.invalid\freigabe\bild.png",
+            "//visutex-test-host.invalid/freigabe/bild.png",
+            r"\\?\UNC\visutex-test-host.invalid\freigabe\bild.png",
+        ] {
+            assert_eq!(resolve_image(&root, path, "").kind, "missing", "{path}");
+        }
+        let unc_search = resolve_image(
+            &root,
+            "bild",
+            r"\graphicspath{{//visutex-test-host.invalid/freigabe/}}",
+        );
+        assert_eq!(unc_search.kind, "missing");
+        // textlich im Projekt, tatsächlich außerhalb: nicht als Projektdatei (keine Freigabe),
+        // aber als data:-URL angezeigt
+        let escaped = resolve_image(&root, "abb/../../aussen.png", "");
+        assert_eq!(escaped.kind, "image");
+        assert_eq!(escaped.relative, None);
+        assert!(escaped
+            .data_url
+            .as_deref()
+            .is_some_and(|url| url.starts_with("data:image/png;base64,")));
+        // absoluter lokaler Pfad (eigenes Dokument) wird weiter angezeigt
+        let absolute = base.join("aussen.png").display().to_string();
+        let shown = resolve_image(&root, &absolute, "");
+        assert_eq!(shown.kind, "image");
+        assert!(shown.data_url.is_some());
+        // im Projekt über `..` im Pfad: bereinigter relativer Pfad, Datei unterhalb des Projektordners
+        let inside = resolve_image(&root, "abb/../abb/innen.png", "");
+        assert_eq!(inside.relative.as_deref(), Some("abb/innen.png"));
+        assert_eq!(
+            inside.file.as_deref(),
+            Some(
+                root.join("abb")
+                    .join("innen.png")
+                    .display()
+                    .to_string()
+                    .as_str()
+            )
+        );
+        assert_eq!(inside.data_url, None);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -72,6 +72,100 @@ pub struct Bibliography {
     pub style: String,
 }
 
+/// Autor für „Änderungen nachverfolgen“ (Paket `changes`, `\definechangesauthor`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewAuthor {
+    /// Kürzel (`id` in `changes`): nur Buchstaben/Ziffern, höchstens 16 Zeichen.
+    pub id: String,
+    pub name: String,
+    /// xcolor-Farbname (z. B. `blue`, `orange`, `red!70`); leer = Vorgabe des Pakets.
+    pub color: String,
+}
+
+/// Einstellungen für „Änderungen nachverfolgen“.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewSettings {
+    pub authors: Vec<ReviewAuthor>,
+    /// draft (Änderungen im PDF sichtbar) | final (`\usepackage[final]{changes}`: nur Endfassung)
+    pub markup: String,
+}
+
+impl Default for ReviewSettings {
+    fn default() -> Self {
+        Self {
+            authors: Vec::new(),
+            markup: "draft".into(),
+        }
+    }
+}
+
+/// Gültiges Autor-Kürzel für `changes` (wird ungeschützt in `id=…` geschrieben).
+pub fn is_review_author_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 16 && id.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// Gültiger xcolor-Ausdruck für eine Autorfarbe: Name, optional `!Anteil` (z. B. `red!70`).
+pub fn is_review_color(color: &str) -> bool {
+    let (name, share) = match color.split_once('!') {
+        Some((name, share)) => (name, Some(share)),
+        None => (color, None),
+    };
+    !name.is_empty()
+        && name.len() <= 32
+        && name.chars().all(|c| c.is_ascii_alphabetic())
+        && share.is_none_or(|share| {
+            !share.is_empty() && share.len() <= 3 && share.chars().all(|c| c.is_ascii_digit())
+        })
+}
+
+fn review_settings(value: &serde_json::Map<String, Value>) -> ReviewSettings {
+    let mut authors: Vec<ReviewAuthor> = Vec::new();
+    for author in value
+        .get("authors")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+    {
+        let id = author
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !is_review_author_id(&id) || authors.iter().any(|existing| existing.id == id) {
+            continue;
+        }
+        let color = author
+            .get("color")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        authors.push(ReviewAuthor {
+            id,
+            name: text(author.get("name"), "")
+                .trim()
+                .chars()
+                .take(100)
+                .collect(),
+            color: if is_review_color(&color) {
+                color
+            } else {
+                String::new()
+            },
+        });
+        if authors.len() >= 50 {
+            break;
+        }
+    }
+    ReviewSettings {
+        authors,
+        markup: pick(value.get("markup"), &["draft", "final"], "draft"),
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentSettings {
@@ -101,6 +195,18 @@ pub struct DocumentSettings {
     pub header_footer: HeaderFooter,
     pub metadata: Metadata,
     pub bibliography: Bibliography,
+    /// Änderungen nachverfolgen (Autoren, Darstellung im PDF)
+    #[serde(default)]
+    pub review: ReviewSettings,
+    /// Text hinter `\end{document}` der geöffneten Datei (Notizen); TeX liest ihn nicht, er bleibt erhalten.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub after_document: String,
+    /// Leerraum direkt nach `\begin{document}` bzw. vor `\end{document}` der geöffneten Datei; leer = übliche
+    /// Leerzeilen. So bleibt beim Speichern eines fremden Dokuments auch dieser Abstand unverändert.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body_start: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body_end: String,
 }
 
 impl Default for HeaderFooter {
@@ -149,6 +255,10 @@ impl Default for DocumentSettings {
                 file: String::new(),
                 style: "ieee".into(),
             },
+            review: ReviewSettings::default(),
+            after_document: String::new(),
+            body_start: String::new(),
+            body_end: String::new(),
         }
     }
 }
@@ -225,6 +335,17 @@ pub fn is_safe_relative_path(path: &str) -> bool {
                 '{' | '}' | '\\' | '%' | '#' | '$' | '&' | '~' | '^' | '\r' | '\n'
             )
         })
+}
+
+/// Leerraum am Rand des Dokumentkörpers (nur Leerzeichen und Zeilenumbrüche, begrenzt).
+fn margin(value: Option<&Value>) -> String {
+    value
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .chars()
+        .filter(|character| matches!(character, ' ' | '\n'))
+        .take(16)
+        .collect()
 }
 
 impl DocumentSettings {
@@ -354,6 +475,14 @@ impl DocumentSettings {
                     "ieee",
                 ),
             },
+            review: review_settings(&object("review")),
+            after_document: value
+                .get("afterDocument")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            body_start: margin(value.get("bodyStart")),
+            body_end: margin(value.get("bodyEnd")),
         }
     }
 

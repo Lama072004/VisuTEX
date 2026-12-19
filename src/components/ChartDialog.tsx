@@ -5,11 +5,12 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { ClipboardEvent as ReactClipboardEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
 import { ArrowLeftRight, ChartArea, ChartBar, ChartColumn, ChartLine, ChartPie, ChartScatter, FileSpreadsheet, Minus, Plus } from "lucide-react";
 import { api, errorText } from "../api";
 import type { Chart, ChartKind } from "../api";
 import { useT } from "../i18n";
+import { DataLinkDialog } from "./DataLinkDialog";
+import type { DataLinkResult } from "./DataLinkDialog";
 import { Modal } from "./Dialogs";
 
 /** `preview`: fertiges Vorschaubild zu `code` (leer: wird im Dokument erzeugt) */
@@ -57,12 +58,18 @@ export function ChartDialog({
   initial,
   decimalComma,
   allowOnline,
+  projectRoot,
+  language,
   onDone,
 }: {
   initial: ChartInitial | null;
   /** Dezimalkomma der Dokumentsprache (für neue Diagramme) */
   decimalComma: boolean;
   allowOnline: boolean;
+  /** Projektordner für verknüpfte Datendateien */
+  projectRoot: string | null;
+  /** Dokumentsprache */
+  language: string;
   onDone: (result: ChartResult | null) => void;
 }) {
   const t = useT();
@@ -77,6 +84,7 @@ export function ChartDialog({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [dataDialog, setDataDialog] = useState(false);
   const gridRef = useRef<HTMLTableElement>(null);
   const run = useRef(0);
 
@@ -146,20 +154,13 @@ export function ChartDialog({
     }
   };
 
-  const loadCsv = async () => {
-    const path = await open({ multiple: false, filters: [{ name: t("Tabellen (CSV, TSV, TXT)"), extensions: ["csv", "tsv", "txt"] }] });
-    if (typeof path !== "string") return;
-    try {
-      const rows = await api.chartParseTable(await api.readTextFile(path));
-      if (rows.length === 0) {
-        setMessage(t("Die Datei enthält keine Tabelle."));
-        return;
-      }
-      setData(rows);
-      setMessage(`${rows.length - 1} ${t("Datenzeilen geladen")}`);
-    } catch (loadError) {
-      setMessage(errorText(loadError));
-    }
+  const applyData = (result: DataLinkResult | null) => {
+    setDataDialog(false);
+    if (!result) return;
+    setData(result.rows);
+    if (result.keepLink) update({ source: result.link });
+    else update({ source: undefined });
+    setMessage(`${Math.max(0, result.rows.length - 1)} ${t("Datenzeilen geladen")}`);
   };
 
   const onCellKey = (event: ReactKeyboardEvent<HTMLInputElement>, row: number, column: number) => {
@@ -195,6 +196,7 @@ export function ChartDialog({
   else body = <div className="tikz-placeholder">{busy ? t("Diagramm wird erzeugt …") : t("Vorschau folgt")}</div>;
 
   return (
+    <>
     <Modal
       title={initial ? t("Diagramm bearbeiten") : t("Diagramm einfügen")}
       wide
@@ -250,10 +252,19 @@ export function ChartDialog({
             <button type="button" className="icon-text" onClick={transpose} title={t("Zeilen und Spalten tauschen")}>
               <ArrowLeftRight size={14} /> {t("Tauschen")}
             </button>
-            <button type="button" className="icon-text" onClick={() => void loadCsv()}>
-              <FileSpreadsheet size={14} /> {t("CSV laden …")}
+            <button type="button" className="icon-text" disabled={!projectRoot} onClick={() => setDataDialog(true)}>
+              <FileSpreadsheet size={14} /> {chart.source ? t("Verknüpfung bearbeiten …") : t("Aus Datei (CSV, Excel) …")}
             </button>
           </div>
+          {chart.source && (
+            <p className="chart-source">
+              {t("Verknüpft mit")} {chart.source.file}
+              {chart.source.range ? ` · ${chart.source.range}` : ""}
+              <button type="button" className="link-button" title={t("Die Werte bleiben, das Diagramm wird nicht mehr aktualisiert")} onClick={() => update({ source: undefined })}>
+                {t("Verknüpfung lösen")}
+              </button>
+            </p>
+          )}
           <div className="chart-grid-scroll">
             <table className="chart-grid" ref={gridRef}>
               <tbody>
@@ -359,5 +370,9 @@ export function ChartDialog({
         </section>
       </div>
     </Modal>
+    {dataDialog && projectRoot && (
+      <DataLinkDialog root={projectRoot} language={language} purpose="chart" initial={chart.source ?? null} onDone={applyData} />
+    )}
+    </>
   );
 }

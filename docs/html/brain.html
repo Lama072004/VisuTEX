@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisuTeX – Kerngedächtnis</title>
+<style>body{font:15px/1.55 system-ui,sans-serif;margin:0;background:#fff;color:#1f2328}
+nav{display:flex;flex-wrap:wrap;gap:14px;padding:10px 20px;border-bottom:1px solid #d0d7de;position:sticky;top:0;background:inherit}
+nav a{color:#0969da;text-decoration:none}nav a[aria-current]{font-weight:600}
+main{max-width:960px;margin:0 auto;padding:20px}
+input#filter{width:100%;box-sizing:border-box;padding:8px;margin-bottom:16px;border:1px solid #d0d7de;border-radius:6px;background:inherit;color:inherit}
+article{border:1px solid #d0d7de;border-radius:8px;padding:4px 16px;margin:0 0 14px}
+article time{font-size:12px;opacity:.65}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:5px 9px;text-align:left;vertical-align:top}
+code{font-size:13px}dt{font-weight:600;margin-top:6px}dd{margin:0}
+@media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3}nav,input#filter,article,td,th{border-color:#30363d}nav a{color:#4493f8}}</style>
+</head>
+<body>
+<nav><a href="index.html">Start</a><a href="brain.html" aria-current="page">Kerngedächtnis</a><a href="architecture.html">Aufbau</a><a href="decisions.html">Entscheidungen</a><a href="problems.html">Probleme</a><a href="tests.html">Testläufe</a><a href="reviews.html">Reviews</a><a href="journal.html">Journal</a><a href="prompts.html">Prompts</a></nav>
+<main>
+<h1>Kerngedächtnis</h1>
+<h2>Ziel</h2>
+<p>LaTeX-Dokumente und Präsentationen wie in einer Textverarbeitung bearbeiten – ohne die LaTeX-Datei zu verlieren:
+Code und visuelle Ansicht bleiben gegeneinander austauschbar, fremde Projekte bleiben erhalten.</p>
+<h2>Nicht-Ziele</h2>
+<ul><li>Keine KI-Funktionen, auch nicht als mitgeliefertes Add-on (Quelle: <code>.claude/CLAUDE.md</code>).</li>
+<li>Keine Zusammenarbeit über Server, keine Tablet-Version (gestrichen, Quelle: Roadmap 2026-12-08).</li>
+<li>Keine Code-Signatur und keine Update-Signatur, bis der Nutzer sie wieder aufnimmt (Roadmap R0.2).</li></ul>
+<h2>Kernfakten</h2>
+<table><tr><th>ID</th><th>Fakt</th><th>Quelle</th></tr>
+<tr><td>F-001</td><td>Alles wird mitgeliefert (TeX-Bundle, Bibliotheken, Schriften); zur Laufzeit keine Netzabhängigkeit.</td><td><code>.claude/CLAUDE.md</code></td></tr>
+<tr><td>F-002</td><td>Windows und alle Linux-Distributionen; keine rechnerspezifischen Pfade.</td><td><code>.claude/CLAUDE.md</code></td></tr>
+<tr><td>F-003</td><td>Logik in Rust (<code>src-tauri/src/core/</code>), Oberfläche ruft Rust nur über <code>src/api.ts</code>.</td><td><code>docs/ARCHITEKTUR.md</code></td></tr>
+<tr><td>F-004</td><td>Quelltreue: unveränderte Blöcke werden zeichengenau zurückgeschrieben (<code>sourceLatex</code>/<code>sourceKey</code>).</td><td><code>core/export.rs</code>, Tests <code>core_roundtrip</code>, <code>foreign_documents</code></td></tr>
+<tr><td>F-005</td><td>Release baut mit <code>panic = "abort"</code>: Leser fremder Dateien müssen panikfrei sein.</td><td><code>src-tauri/Cargo.toml</code></td></tr>
+<tr><td>F-006</td><td><code>Vorlagen_Test_TEX/</code> enthält private Dokumente: nie versionieren, veröffentlichen oder löschen.</td><td><code>.claude/CLAUDE.md</code></td></tr>
+<tr><td>F-007</td><td>Der Nutzer committet selbst. Das Projekt wird per Syncthing zwischen Windows-Laptop und Linux-Rechner abgeglichen.</td><td><code>.claude/VISUTEX_ROADMAP.md</code></td></tr>
+<tr><td>F-008</td><td>Linux-Bau: <code>TECTONIC_DEP_BACKEND=pkg-config</code>, Zielordner außerhalb des synchronisierten Projekts.</td><td><code>docs/ENTWICKLUNG.md</code>, <code>scripts/test/run-all.mjs</code></td></tr>
+</table>
+<h2>Aktive Entscheidungen</h2>
+<p>Siehe <a href="decisions.html">decisions.html</a>: D-001 (Node statt PowerShell), D-002 (Arbeitslisten bleiben in
+<code>.claude/</code>), D-003 (Prompts/Journal nicht versioniert), D-004 (alle Funktionen der Sammlung), D-005 (PDF/UA und
+PDF/A mit mitgeliefertem Bundle), D-006 (Wörterbücher nur vom System), D-007 (Linux-Fensterprüfung per WebDriver),
+D-008 (Reihenfolge, Aufräumen nach dem Commit).</p>
+<h2>Offene Kernprobleme</h2>
+<p>Siehe <a href="problems.html">problems.html</a>: P-001 (Präambel-Format abgeschaltet), P-002 (nichts committet),
+P-003 (Fensterabnahmen offen), P-004 (sehr große Dateien und Funktionen).</p>
+<h2>Konventionen</h2>
+<ul><li>Oberfläche und Doku Deutsch, 7 weitere Sprachen (<code>npm run i18n</code>); Code und Bezeichner Englisch.</li>
+<li>Rust: <code>cargo fmt</code>, kein <code>unwrap</code> auf Nutzereingaben, Tauri-Befehle <code>async</code>.</li>
+<li>Keine <code>window.prompt/confirm/alert</code>; Folien-Editor nie mit fremden Produktnamen benennen.</li>
+<li>Neue Funktionen kommen in eigene Module, nicht in die großen Dateien (D-008).</li></ul>
+<h2>Glossar</h2>
+<dl><dt>Teildatei</dt><dd>Kapiteldatei ohne eigene Präambel; wird als Teildatei gespeichert.</dd>
+<dt>Marker</dt><dd>LaTeX-Kommentare <code>%% VisuTeX-begin/end</code>, die Zusatzangaben tragen.</dd>
+<dt>Bundle</dt><dd><code>src-tauri/resources/tex-bundle.zip</code>, die mitgelieferten TeX-Dateien.</dd></dl>
+
+</main>
+<script>const f=document.getElementById('filter');if(f)f.addEventListener('input',()=>{const q=f.value.toLowerCase();for(const e of document.querySelectorAll('.entry'))e.hidden=!e.textContent.toLowerCase().includes(q);});</script>
+</body>
+</html>

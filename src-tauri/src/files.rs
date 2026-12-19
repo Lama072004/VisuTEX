@@ -5,7 +5,9 @@ use crate::core::export::EmbeddedAsset;
 use crate::core::settings::is_safe_relative_path;
 use base64::Engine;
 use serde::Serialize;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -29,24 +31,177 @@ pub fn stamp(path: &Path) -> Option<FileStamp> {
     })
 }
 
+/// Größte Textdatei, die gelesen wird (LaTeX, BibTeX, CSV); größere sind kein Text für den Editor.
+const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
+
 pub fn read_text(path: &Path) -> Result<String, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|error| format!("„{}“ konnte nicht gelesen werden: {error}", path.display()))?;
-    match String::from_utf8(bytes) {
-        Ok(text) => Ok(text.trim_start_matches('\u{feff}').to_string()),
-        // Ältere LaTeX-Dateien sind oft Latin-1 kodiert.
-        Err(error) => Ok(error
-            .into_bytes()
-            .iter()
-            .map(|&byte| byte as char)
-            .collect()),
+    let failed = |error: &dyn std::fmt::Display| {
+        format!("„{}“ konnte nicht gelesen werden: {error}", path.display())
+    };
+    if let Ok(metadata) = std::fs::metadata(path) {
+        if metadata.len() > MAX_TEXT_BYTES {
+            return Err(failed(&format!(
+                "Die Datei ist größer als {} MB.",
+                MAX_TEXT_BYTES / (1024 * 1024)
+            )));
+        }
+    }
+    let bytes = std::fs::read(path).map_err(|error| failed(&error))?;
+    // BOM UTF-8/UTF-16, gültiges UTF-8, sonst Windows-1252 (ältere LaTeX-Dateien).
+    let (text, encoding) = crate::core::encoding::decode(&bytes);
+    remember_encoding(path, encoding);
+    Ok(text)
+}
+
+/// Schlüssel für den Kodierungs-Merker: kanonischer Pfad, `/` als Trenner, unter Windows ohne
+/// Groß-/Kleinschreibung – damit andere Schreibweisen derselben Datei zusammenfallen.
+fn encoding_key(path: &Path) -> String {
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let text = resolved.to_string_lossy().replace('\\', "/");
+    if cfg!(windows) {
+        text.to_lowercase()
+    } else {
+        text
     }
 }
 
+/// Ursprüngliche Kodierung gelesener Dateien (nur Abweichungen von UTF-8), damit Speichern sie
+/// beibehält (cp1252, UTF-16, UTF-8 mit BOM), solange jedes Zeichen darstellbar ist.
+static ENCODINGS: std::sync::Mutex<Vec<(String, crate::core::encoding::Encoding)>> =
+    std::sync::Mutex::new(Vec::new());
+/// Dateien, die beim letzten Speichern auf UTF-8 wechseln mussten (für den Hinweis in der Oberfläche).
+static ENCODING_NOTICES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn remember_encoding(path: &Path, encoding: crate::core::encoding::Encoding) {
+    let key = encoding_key(path);
+    if let Ok(mut list) = ENCODINGS.lock() {
+        list.retain(|(known, _)| *known != key);
+        if encoding != crate::core::encoding::Encoding::Utf8 {
+            list.push((key, encoding));
+            if list.len() > 256 {
+                list.remove(0);
+            }
+        }
+    }
+}
+
+fn remembered_encoding(path: &Path) -> Option<crate::core::encoding::Encoding> {
+    let key = encoding_key(path);
+    let list = ENCODINGS.lock().ok()?;
+    list.iter()
+        .find(|(known, _)| *known == key)
+        .map(|(_, encoding)| *encoding)
+}
+
+/// Hat das letzte Speichern von `path` die ursprüngliche Kodierung verlassen müssen (Zeichen dort
+/// nicht darstellbar → UTF-8)? Liefert es einmalig `true` (Hinweis „als UTF-8 gespeichert“).
+pub fn take_encoding_notice(path: &Path) -> bool {
+    let key = encoding_key(path);
+    ENCODING_NOTICES.lock().is_ok_and(|mut list| {
+        let before = list.len();
+        list.retain(|known| *known != key);
+        list.len() != before
+    })
+}
+
 /// Schreibt atomar (temporäre Datei + Umbenennen), damit ein Absturz beim
-/// Speichern keine halbe Datei hinterlässt.
+/// Speichern keine halbe Datei hinterlässt. Die Zwischendatei hat einen eindeutigen Namen
+/// (Prozess-Id + Zähler) und wird vor dem Umbenennen auf den Datenträger geschrieben (`sync_all`).
+/// Textdateien werden in der beim Lesen erkannten Kodierung zurückgeschrieben; ist ein Zeichen
+/// dort nicht darstellbar, wird UTF-8 gespeichert (`take_encoding_notice` meldet es).
 pub fn write_text_atomic(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(encoding) = remembered_encoding(path) {
+        match crate::core::encoding::encode(content, encoding) {
+            Some(bytes) => return write_bytes_atomic(path, &bytes),
+            None => {
+                remember_encoding(path, crate::core::encoding::Encoding::Utf8);
+                if let Ok(mut notices) = ENCODING_NOTICES.lock() {
+                    notices.push(encoding_key(path));
+                }
+            }
+        }
+    }
     write_bytes_atomic(path, content.as_bytes())
+}
+
+static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Eindeutiger Name für eine Zwischendatei neben `path`.
+fn unique_temporary(path: &Path) -> PathBuf {
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "datei".into());
+    let counter = TEMPORARY_COUNTER.fetch_add(1, Ordering::Relaxed);
+    path.with_file_name(format!(
+        ".{file_name}.{}-{counter}.visutex-tmp",
+        std::process::id()
+    ))
+}
+
+/// Räumt liegengebliebene eigene Zwischendateien (`.<Name>….visutex-tmp`, älter als 24 Stunden,
+/// z. B. nach einem Absturz) in `dir` auf – höchstens einmal je Ordner und Programmstart.
+fn cleanup_stale_temporaries(dir: &Path) {
+    static DONE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let Ok(mut done) = DONE.lock() else {
+        return;
+    };
+    if done.iter().any(|known| known == dir) {
+        return;
+    }
+    if done.len() > 512 {
+        done.clear();
+    }
+    done.push(dir.to_path_buf());
+    drop(done);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let limit = std::time::Duration::from_secs(24 * 3600);
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !(name.starts_with('.') && name.ends_with(".visutex-tmp")) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .ok()
+            .filter(|metadata| metadata.is_file())
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > limit);
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Schreibt `content` in `path` und zwingt es auf den Datenträger.
+fn write_synced(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(content)?;
+    file.sync_all()
+}
+
+/// Kopiert `from` nach `to` (überschreibend) und zwingt es auf den Datenträger. Die Quelle wird
+/// zuerst geöffnet: fehlt sie, bleibt `to` unberührt.
+fn copy_synced(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut source = std::fs::File::open(from)?;
+    let mut target = std::fs::File::create(to)?;
+    std::io::copy(&mut source, &mut target)?;
+    target.sync_all()
+}
+
+/// Sichert unter Unix die Ordner-Änderung (Umbenennen) ab; anderswo ohne Wirkung.
+fn sync_parent(path: &Path) {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        if let Ok(directory) = std::fs::File::open(parent) {
+            let _ = directory.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 pub fn write_bytes_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
@@ -57,36 +212,107 @@ pub fn write_bytes_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
                 parent.display()
             )
         })?;
+        cleanup_stale_temporaries(parent);
     }
-    let file_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "datei".into());
-    let temporary = path.with_file_name(format!(".{file_name}.visutex-tmp"));
-    std::fs::write(&temporary, content).map_err(|error| {
+    let temporary = unique_temporary(path);
+    let failed = |error: std::io::Error| {
         format!(
             "„{}“ konnte nicht gespeichert werden: {error}",
             path.display()
         )
-    })?;
-    replace_with(&temporary, path).map_err(|error| {
+    };
+    if let Err(error) = write_synced(&temporary, content) {
         let _ = std::fs::remove_file(&temporary);
-        format!(
-            "„{}“ konnte nicht gespeichert werden: {error}",
-            path.display()
-        )
+        return Err(failed(error));
+    }
+    replace_with(&temporary, path).map_err(|error| {
+        // Die vollständige neue Fassung bleibt liegen, wenn das Original schon angetastet wurde.
+        if !temporary_kept(&error) {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        failed(error)
     })
+}
+
+/// Fehlerart: Das Ziel konnte nicht ersetzt werden, die vollständige neue Datei (Zwischendatei)
+/// bleibt aber erhalten und ist in der Meldung genannt.
+#[derive(Debug)]
+struct KeptTemporary(String);
+
+impl std::fmt::Display for KeptTemporary {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for KeptTemporary {}
+
+/// Wurde die Zwischendatei bewusst behalten (nicht löschen!)?
+pub fn temporary_kept(error: &std::io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<KeptTemporary>())
+}
+
+/// Ziel für das Ersetzen: bei einem Symlink die Zieldatei dahinter (der Link bleibt erhalten).
+fn resolve_target(path: &Path) -> PathBuf {
+    if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    }
+    path.to_path_buf()
+}
+
+/// Rechte des bisherigen Ziels auf die Zwischendatei übertragen (Unix: z. B. 0600 bleibt 0600).
+fn copy_permissions(target: &Path, temporary: &Path) {
+    #[cfg(unix)]
+    if let Ok(metadata) = std::fs::metadata(target) {
+        let _ = std::fs::set_permissions(temporary, metadata.permissions());
+    }
+    #[cfg(not(unix))]
+    let _ = (target, temporary);
 }
 
 /// Ersetzt `path` durch die fertige Zwischendatei `temporary`. Normalerweise ein Umbenennen;
 /// lehnt das Dateisystem es ab (umgeleitete App-Daten in Paket-Umgebungen, manche Netz- und
-/// Sync-Ordner: „anderes Laufwerk“, os error 17), wird stattdessen kopiert.
+/// Sync-Ordner: „anderes Laufwerk“, os error 17), wird stattdessen kopiert (`replace_by_copy`).
+/// Rechte des bisherigen Ziels bleiben erhalten, ein Symlink bleibt ein Symlink.
 pub fn replace_with(temporary: &Path, path: &Path) -> std::io::Result<()> {
-    if std::fs::rename(temporary, path).is_ok() {
+    let target = resolve_target(path);
+    copy_permissions(&target, temporary);
+    if std::fs::rename(temporary, &target).is_ok() {
+        sync_parent(&target);
         return Ok(());
     }
-    std::fs::copy(temporary, path)?;
+    replace_by_copy(temporary, &target)
+}
+
+/// Kopier-Rückfall: erst vollständig neben das Ziel schreiben (`sync_all`) und dann umbenennen,
+/// damit das Original nur durch eine fertige Datei ersetzt wird. Scheitert auch das, wird
+/// direkt in das Ziel kopiert (`sync_all`). Misslingt dieser letzte Schritt, bleibt die
+/// Zwischendatei mit der vollständigen neuen Fassung liegen (`temporary_kept`).
+pub fn replace_by_copy(temporary: &Path, path: &Path) -> std::io::Result<()> {
+    let staged = unique_temporary(path);
+    match copy_synced(temporary, &staged) {
+        Ok(()) if std::fs::rename(&staged, path).is_ok() => {
+            let _ = std::fs::remove_file(temporary);
+            sync_parent(path);
+            return Ok(());
+        }
+        _ => {
+            let _ = std::fs::remove_file(&staged);
+        }
+    }
+    if let Err(error) = copy_synced(temporary, path) {
+        if temporary.is_file() {
+            return Err(std::io::Error::other(KeptTemporary(format!(
+                "{error}. Die vollständige neue Fassung liegt in „{}“.",
+                temporary.display()
+            ))));
+        }
+        return Err(error);
+    }
     let _ = std::fs::remove_file(temporary);
+    sync_parent(path);
     Ok(())
 }
 
@@ -106,6 +332,25 @@ pub fn write_assets(root: &Path, assets: &[EmbeddedAsset]) -> Result<(), String>
         write_bytes_atomic(&target, &bytes)?;
     }
     Ok(())
+}
+
+/// Legt unter `base` einen **neuen** Ordner `name` an (bei Namensgleichheit `name-2`, `name-3` …);
+/// ein vorhandener Ordner wird nie wiederverwendet (`create_dir` scheitert dann atomar).
+pub fn create_unique_dir(base: &Path, name: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(base).map_err(|error| error.to_string())?;
+    for attempt in 1..=10_000u32 {
+        let candidate = if attempt == 1 {
+            base.join(name)
+        } else {
+            base.join(format!("{name}-{attempt}"))
+        };
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("Kein freier Ordnername gefunden.".into())
 }
 
 pub fn same_directory(left: &Path, right: &Path) -> bool {
@@ -318,18 +563,27 @@ pub fn resolve_graphic(root: &Path, path: &str, search: &[String]) -> Option<Pat
     if let Some(found) = find_resource(root, path, extensions) {
         return Some(found);
     }
-    if Path::new(path).is_absolute() {
+    if Path::new(path).is_absolute() || crate::pathguard::is_network_or_device(path) {
         return None;
     }
     search.iter().find_map(|folder| {
+        // Suchordner aus dem Dokument: Netz-/Gerätepfade nie anfassen
+        if crate::pathguard::is_network_or_device(folder) {
+            return None;
+        }
         let folder = folder.replace('\\', "/");
         let folder = folder.trim_start_matches("./");
         find_resource(&root.join(folder), path, extensions)
     })
 }
 
-/// Sucht eine Projektdatei (mit typischen Endungen, falls keine angegeben).
+/// Sucht eine Projektdatei (mit typischen Endungen, falls keine angegeben). Netz- und
+/// Gerätepfade aus dem Dokument werden abgelehnt, **ohne** das Dateisystem zu berühren
+/// (`crate::pathguard`); absolute lokale Pfade bleiben erlaubt.
 pub fn find_resource(root: &Path, path: &str, extensions: &[&str]) -> Option<PathBuf> {
+    if crate::pathguard::is_network_or_device(path) {
+        return None;
+    }
     let candidate = Path::new(path);
     if candidate.is_absolute() {
         return candidate.is_file().then(|| candidate.to_path_buf());
@@ -394,6 +648,53 @@ pub fn missing_resources(latex: &str, root: &Path) -> Vec<Resource> {
 mod tests {
     use super::*;
 
+    /// Nachprüfung N4: derselbe Name zweimal ergibt zwei verschiedene, neue Ordner.
+    #[test]
+    fn unique_dir_never_reuses_an_existing_folder() {
+        let base = std::env::temp_dir().join(format!("visutex-unique-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let first = create_unique_dir(&base, "projekt-1").expect("erster");
+        std::fs::write(first.join("bild.png"), b"x").expect("schreiben");
+        let second = create_unique_dir(&base, "projekt-1").expect("zweiter");
+        assert_ne!(first, second);
+        assert_eq!(second, base.join("projekt-1-2"));
+        assert!(first.join("bild.png").exists());
+        assert!(std::fs::read_dir(&second).expect("lesbar").next().is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Nachprüfung M3: Netzpfade aus dem Dokument (direkt, als Suchordner, bei `\input`) werden
+    /// nicht gesucht; absolute lokale Pfade schon.
+    #[test]
+    fn network_paths_are_never_looked_up() {
+        let base = std::env::temp_dir().join(format!("visutex-unc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("Ordner");
+        std::fs::write(base.join("lokal.png"), b"x").expect("schreiben");
+        let unc = r"\\visutex-test-host.invalid\freigabe\bild.png";
+        assert_eq!(find_resource(&base, unc, &["png"]), None);
+        assert_eq!(
+            resolve_graphic(&base, "//visutex-test-host.invalid/x.png", &[]),
+            None
+        );
+        assert_eq!(
+            resolve_graphic(
+                &base,
+                "bild",
+                &["//visutex-test-host.invalid/freigabe/".into()]
+            ),
+            None
+        );
+        let latex = "\\begin{document}\\input{//visutex-test-host.invalid/f/kapitel}\\includegraphics{//visutex-test-host.invalid/f/bild}\\end{document}";
+        assert_eq!(missing_resources(latex, &base).len(), 2);
+        let absolute = base.join("lokal.png");
+        assert_eq!(
+            find_resource(&base, &absolute.display().to_string(), &[]),
+            Some(absolute)
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn finds_resources_and_missing_files() {
         let latex = "\\documentclass{scrreprt}\n\\usepackage[utf8]{inputenc}\n\\usepackage{eigenes/paket}\n% \\includegraphics{auskommentiert.png}\n\\begin{document}\\includegraphics[width=\\linewidth]{Abbildungen/logo}\\input{kapitel/einleitung}\\inputencoding{x}\\bibliography{literatur,mehr}\\end{document}";
@@ -437,5 +738,170 @@ mod tests {
         assert_eq!(missing, vec!["fehlt.png"]);
         assert!(target.join("Abbildungen/logo.png").is_file());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("visutex-files-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn atomic_write_replaces_and_leaves_no_temporary_files() {
+        let dir = temp_dir("atomic");
+        let target = dir.join("a.tex");
+        write_text_atomic(&target, "eins").unwrap();
+        write_text_atomic(&target, "zwei").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "zwei");
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["a.tex"]);
+        assert_ne!(unique_temporary(&target), unique_temporary(&target));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copy_fallback_replaces_target_and_removes_temporary() {
+        let dir = temp_dir("copy");
+        let target = dir.join("ziel.txt");
+        std::fs::write(&target, "alt").unwrap();
+        let temporary = dir.join("neu.tmp");
+        std::fs::write(&temporary, "neu").unwrap();
+        replace_by_copy(&temporary, &target).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "neu");
+        assert!(!temporary.exists());
+        let fresh = dir.join("frisch.txt");
+        std::fs::write(&temporary, "x").unwrap();
+        replace_by_copy(&temporary, &fresh).unwrap();
+        assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "x");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copy_fallback_keeps_original_when_temporary_is_missing() {
+        let dir = temp_dir("copy-missing");
+        let target = dir.join("ziel.txt");
+        std::fs::write(&target, "alt").unwrap();
+        assert!(replace_by_copy(&dir.join("fehlt.tmp"), &target).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "alt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_keeps_original_encoding_when_possible() {
+        let dir = temp_dir("keep-enc");
+        let path = dir.join("alt.tex");
+        std::fs::write(&path, [b'a', 0xE4, 0x80]).unwrap();
+        let text = read_text(&path).unwrap();
+        write_text_atomic(&path, &format!("{text}b")).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [b'a', 0xE4, 0x80, b'b']);
+        // nicht darstellbares Zeichen -> UTF-8
+        write_text_atomic(&path, "a😀").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), "a😀".as_bytes());
+        write_text_atomic(&path, "ä").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), "ä".as_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_text_decodes_windows_1252_and_utf16() {
+        let dir = temp_dir("cp1252");
+        let path = dir.join("alt.tex");
+        std::fs::write(&path, [0x80, b' ', 0x84, b'a', 0x93, b' ', 0xE4]).unwrap();
+        assert_eq!(read_text(&path).unwrap(), "€ „a“ ä");
+        std::fs::write(&path, [0xFF, 0xFE, b'a', 0, 0xAC, 0x20]).unwrap();
+        assert_eq!(read_text(&path).unwrap(), "a€");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn encoding_is_kept_across_path_spellings_and_notice_is_reported() {
+        let dir = temp_dir("enc-key");
+        let path = dir.join("alt.tex");
+        std::fs::write(&path, [b'a', 0xE4]).unwrap();
+        read_text(&path).unwrap();
+        // andere Schreibweise desselben Pfades (Umweg über „.“ und „..“)
+        let other = dir.join("unter").join("..").join(".").join("alt.tex");
+        std::fs::create_dir_all(dir.join("unter")).unwrap();
+        write_text_atomic(&other, "aä").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [b'a', 0xE4]);
+        assert!(!take_encoding_notice(&path));
+        // nicht darstellbar: UTF-8 und genau einmal gemeldet
+        write_text_atomic(&path, "a😀").unwrap();
+        assert!(take_encoding_notice(&other));
+        assert!(!take_encoding_notice(&path));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_direct_copy_keeps_the_complete_temporary_file() {
+        let dir = temp_dir("kept");
+        // Ziel ist ein Ordner: Umbenennen und Kopieren scheitern, die neue Fassung darf nicht verloren gehen
+        let target = dir.join("ziel");
+        std::fs::create_dir_all(&target).unwrap();
+        let temporary = dir.join("neu.tmp");
+        std::fs::write(&temporary, "vollständig").unwrap();
+        let error = replace_by_copy(&temporary, &target).unwrap_err();
+        assert!(temporary_kept(&error), "{error}");
+        assert!(error.to_string().contains("neu.tmp"));
+        assert_eq!(std::fs::read_to_string(&temporary).unwrap(), "vollständig");
+        let message = write_bytes_atomic(&target, b"x").unwrap_err();
+        assert!(message.contains("ziel"), "{message}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_temporaries_are_cleaned_but_recent_and_foreign_files_stay() {
+        let dir = temp_dir("stale");
+        let old = dir.join(".a.tex.1-0.visutex-tmp");
+        let recent = dir.join(".b.tex.1-1.visutex-tmp");
+        let foreign = dir.join("a.tex");
+        for path in [&old, &recent, &foreign] {
+            std::fs::write(path, "x").unwrap();
+        }
+        let file = std::fs::OpenOptions::new().write(true).open(&old).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86400))
+            .unwrap();
+        drop(file);
+        write_text_atomic(&dir.join("c.tex"), "c").unwrap();
+        assert!(!old.exists());
+        assert!(recent.exists() && foreign.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_text_refuses_huge_files_with_a_clear_message() {
+        let dir = temp_dir("huge");
+        let path = dir.join("riesig.tex");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(MAX_TEXT_BYTES + 1).unwrap();
+        drop(file);
+        let message = read_text(&path).unwrap_err();
+        assert!(message.contains("größer"), "{message}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_permissions_and_symlinks() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = temp_dir("unix");
+        let real = dir.join("echt.tex");
+        std::fs::write(&real, "alt").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dir.join("link.tex");
+        symlink(&real, &link).unwrap();
+        write_text_atomic(&link, "neu").unwrap();
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "neu");
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

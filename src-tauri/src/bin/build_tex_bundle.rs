@@ -161,6 +161,8 @@ const EXTRA_PACKAGES: &[&str] = &[
     "glossaries",
     "nomencl",
     "todonotes",
+    // Änderungen nachverfolgen (R2.1, `\added`/`\deleted`/`\replaced`; lädt `truncate`)
+    "changes",
     "pdfpages",
     "standalone",
     "tabularray",
@@ -764,8 +766,128 @@ fn compile(
     }
 }
 
+/// Prüfsumme wie beim Neubau: SHA-256 über „Name, 0-Byte, Inhalt“ aller Dateien in Namensreihenfolge.
+fn bundle_digest(files: &std::collections::BTreeMap<String, Vec<u8>>) -> String {
+    let mut hasher = Sha256::new();
+    for (name, data) in files {
+        hasher.update(name.as_bytes());
+        hasher.update([0]);
+        hasher.update(data);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Modus „nur ergänzen“: `--ergaenzen <Datei> …` holt genau diese Dateien aus dem Tectonic-Standard-Bundle
+/// (Cache bzw. einzelne Bereichsanfragen, kein Voll-Download) und hängt sie an das vorhandene Bundle an.
+/// Vorhandene Einträge werden unverändert (roh) übernommen, bereits enthaltene Namen nicht ersetzt;
+/// `SHA256SUM` wird über den neuen Inhalt neu berechnet.
+fn add_files(target: &std::path::Path, names: &[String]) {
+    let mut source = default_bundle();
+    add_with(target, names, &mut |name| {
+        let mut data = Vec::new();
+        match source.input_open_name(name, &mut Printer) {
+            OpenResult::Ok(mut handle) => handle.read_to_end(&mut data).unwrap(),
+            _ => panic!("{name} ist im Standard-Bundle nicht vorhanden"),
+        };
+        data
+    });
+}
+
+/// Modus „lokal ergänzen“: `--ergaenzen-lokal <Ordner> <Datei> …` nimmt die Dateien aus einem Ordner der auf dem
+/// Rechner installierten TeX-Distribution (kein Netz). Sonst wie `--ergaenzen`.
+fn add_files_local(target: &std::path::Path, folder: &std::path::Path, names: &[String]) {
+    add_with(target, names, &mut |name| {
+        std::fs::read(folder.join(name))
+            .unwrap_or_else(|error| panic!("{name} nicht in {}: {error}", folder.display()))
+    });
+}
+
+fn add_with(target: &std::path::Path, names: &[String], fetch: &mut dyn FnMut(&str) -> Vec<u8>) {
+    use std::collections::BTreeMap;
+    let file = std::fs::File::open(target).expect("vorhandenes Bundle lesen");
+    let mut archive = zip::ZipArchive::new(file).expect("Bundle ist kein gültiges ZIP");
+    let mut contents: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        let name = entry.name().to_string();
+        if name == "SHA256SUM" {
+            continue;
+        }
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).unwrap();
+        contents.insert(name, data);
+    }
+    let before = contents.len();
+    let mut added = Vec::new();
+    for name in names {
+        if contents.contains_key(name) {
+            eprintln!("  schon enthalten: {name}");
+            continue;
+        }
+        let data = fetch(name);
+        let digest: String = Sha256::digest(&data)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        eprintln!("  ergänzt: {name} ({} Bytes, SHA-256 {digest})", data.len());
+        contents.insert(name.clone(), data);
+        added.push(name.clone());
+    }
+    if added.is_empty() {
+        eprintln!("Nichts zu ergänzen.");
+        return;
+    }
+    let digest = bundle_digest(&contents);
+    let temporary = target.with_extension("zip.tmp");
+    let output = std::fs::File::create(&temporary).unwrap();
+    let mut writer = zip::ZipWriter::new(output);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .large_file(false);
+    // Vorhandene Einträge roh kopieren (gleiche Bytes, gleiche Reihenfolge), danach die neuen.
+    for index in 0..archive.len() {
+        let entry = archive.by_index_raw(index).unwrap();
+        if entry.name() == "SHA256SUM" {
+            continue;
+        }
+        writer.raw_copy_file(entry).unwrap();
+    }
+    for name in &added {
+        writer.start_file(name.as_str(), options).unwrap();
+        writer.write_all(&contents[name]).unwrap();
+    }
+    writer.start_file("SHA256SUM", options).unwrap();
+    writer.write_all(digest.as_bytes()).unwrap();
+    writer.finish().unwrap();
+    std::fs::rename(&temporary, target).unwrap();
+    eprintln!(
+        "Bundle ergänzt: {} → {} Dateien, neue SHA256SUM {digest}",
+        before,
+        contents.len()
+    );
+}
+
 fn main() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.first().map(String::as_str) == Some("--ergaenzen") {
+        let target = manifest.join("resources").join("tex-bundle.zip");
+        add_files(&target, &arguments[1..]);
+        return;
+    }
+    if arguments.first().map(String::as_str) == Some("--ergaenzen-lokal") && arguments.len() >= 3 {
+        let target = manifest.join("resources").join("tex-bundle.zip");
+        add_files_local(
+            &target,
+            std::path::Path::new(&arguments[1]),
+            &arguments[2..],
+        );
+        return;
+    }
     let target = std::env::args()
         .nth(1)
         .map(PathBuf::from)

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisuTeX – Aufbau</title>
+<style>body{font:15px/1.55 system-ui,sans-serif;margin:0;background:#fff;color:#1f2328}
+nav{display:flex;flex-wrap:wrap;gap:14px;padding:10px 20px;border-bottom:1px solid #d0d7de;position:sticky;top:0;background:inherit}
+nav a{color:#0969da;text-decoration:none}nav a[aria-current]{font-weight:600}
+main{max-width:960px;margin:0 auto;padding:20px}
+input#filter{width:100%;box-sizing:border-box;padding:8px;margin-bottom:16px;border:1px solid #d0d7de;border-radius:6px;background:inherit;color:inherit}
+article{border:1px solid #d0d7de;border-radius:8px;padding:4px 16px;margin:0 0 14px}
+article time{font-size:12px;opacity:.65}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:5px 9px;text-align:left;vertical-align:top}
+code{font-size:13px}dt{font-weight:600;margin-top:6px}dd{margin:0}
+@media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3}nav,input#filter,article,td,th{border-color:#30363d}nav a{color:#4493f8}}</style>
+</head>
+<body>
+<nav><a href="index.html">Start</a><a href="brain.html">Kerngedächtnis</a><a href="architecture.html" aria-current="page">Aufbau</a><a href="decisions.html">Entscheidungen</a><a href="problems.html">Probleme</a><a href="tests.html">Testläufe</a><a href="reviews.html">Reviews</a><a href="journal.html">Journal</a><a href="prompts.html">Prompts</a></nav>
+<main>
+<h1>Aufbau</h1>
+<p>Zwei Teile: <strong>Oberfläche</strong> (<code>src/</code>) und <strong>Rust</strong> (<code>src-tauri/</code>).
+Ausführlich: <code>docs/ARCHITEKTUR.md</code> (aktuell) und <code>docs/aufbau/</code> (Stand November 2026, Zeilenangaben veraltet).</p>
+<svg viewBox="0 0 640 210" width="100%" role="img" aria-label="Schichten von VisuTeX" style="font:13px system-ui;fill:currentColor">
+<g fill="none" stroke="currentColor"><rect x="10" y="10" width="620" height="55" rx="6"/><rect x="10" y="90" width="620" height="32" rx="6"/><rect x="10" y="147" width="620" height="55" rx="6"/><path d="M320 65v25M320 122v25"/></g>
+<text x="25" y="32">Oberfläche (WebView): Menüband, Dokument-Editor, Code-Ansicht, PDF, Folien, Skizzen</text>
+<text x="25" y="52" opacity=".7">src/components · src/editor · src/workspace · src/slides · src/sketch</text>
+<text x="25" y="111">src/api.ts ⇄ Befehle in src-tauri/src/lib.rs</text>
+<text x="25" y="169">Rust: core/ (Export, Import, Word, Folien, Daten) · Kompilieren (Tectonic) · PDF · Dateien · Add-ons</text>
+<text x="25" y="189" opacity=".7">src-tauri/src/core · compile.rs · pdf.rs · addon_runtime/</text>
+</svg>
+<h2>Wo ist was?</h2>
+<table><tr><th>Aufgabe</th><th>Ort</th></tr>
+<tr><td>Öffnen, Speichern, Kompilieren, Moduswechsel</td><td><code>src/App.tsx</code>, <code>src/workspace/</code></td></tr>
+<tr><td>Dokument-Editor (Knoten, Seitenumbruch, Änderungen)</td><td><code>src/editor/</code></td></tr>
+<tr><td>Menüband, Dialoge, PDF-Vorschau</td><td><code>src/components/</code></td></tr>
+<tr><td>Folien-Editor und Folienmaster</td><td><code>src/slides/</code>, <code>core/slides.rs</code></td></tr>
+<tr><td>Skizzen</td><td><code>src/sketch/</code>, <code>core/sketch.rs</code></td></tr>
+<tr><td>Verknüpfte Daten (CSV/Excel)</td><td><code>src/data/</code>, <code>core/daten/</code>, <code>daten.rs</code></td></tr>
+<tr><td>LaTeX-Export und -Import</td><td><code>core/export.rs</code>, <code>core/import.rs</code>, <code>core/preamble.rs</code></td></tr>
+<tr><td>Word (.docx)</td><td><code>core/docx/</code></td></tr>
+<tr><td>TeX-Engine, Live-PDF</td><td><code>compile.rs</code>, <code>tex_worker.rs</code>, <code>texbundle.rs</code></td></tr>
+<tr><td>Add-ons mit Code, MCP-Dienst</td><td><code>addon_runtime/</code>, <code>addons/</code></td></tr>
+<tr><td>Übersetzungen</td><td><code>src/i18n/locales/</code></td></tr>
+<tr><td>Tests</td><td><code>tests/</code> (Node), <code>src-tauri/tests/</code>, <code>scripts/test/run-all.mjs</code></td></tr></table>
+
+</main>
+<script>const f=document.getElementById('filter');if(f)f.addEventListener('input',()=>{const q=f.value.toLowerCase();for(const e of document.querySelectorAll('.entry'))e.hidden=!e.textContent.toLowerCase().includes(q);});</script>
+</body>
+</html>

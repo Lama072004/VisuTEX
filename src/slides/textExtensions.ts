@@ -5,7 +5,8 @@
  * unverändert nach LaTeX übersetzt.
  */
 import type { AnyExtension, JSONContent } from "@tiptap/core";
-import { generateHTML } from "@tiptap/core";
+import { Extension, generateHTML } from "@tiptap/core";
+import { Plugin } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import TextAlign from "@tiptap/extension-text-align";
 import { BackgroundColor, Color, FontFamily, FontSize } from "@tiptap/extension-text-style";
@@ -13,6 +14,18 @@ import Superscript from "@tiptap/extension-superscript";
 import Subscript from "@tiptap/extension-subscript";
 import { DocumentTextStyle, InlineMath } from "../editor/schema";
 import { renderMath } from "../latex/miniRender";
+import { dropRemovedChangesHtml } from "../editor/trackChanges";
+
+/**
+ * Aus dem Dokument kopierter Text mit nachverfolgten Änderungen: gelöschter Text (durchgestrichen) wird in
+ * Folien-Textfeldern nicht wieder eingefügt (Textfelder kennen keine Änderungsmarken).
+ */
+const DropRemovedChanges = Extension.create({
+  name: "dropRemovedChanges",
+  addProseMirrorPlugins() {
+    return [new Plugin({ props: { transformPastedHTML: (html) => dropRemovedChangesHtml(html) } })];
+  },
+});
 
 export function slideTextExtensions(inlineMath: AnyExtension = InlineMath): AnyExtension[] {
   return [
@@ -33,6 +46,7 @@ export function slideTextExtensions(inlineMath: AnyExtension = InlineMath): AnyE
     Superscript,
     Subscript,
     inlineMath,
+    DropRemovedChanges,
   ];
 }
 

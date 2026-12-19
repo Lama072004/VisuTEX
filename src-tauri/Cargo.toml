@@ -28,6 +28,23 @@ name = "build-tex-bundle"
 path = "src/bin/build_tex_bundle.rs"
 required-features = ["dev-tools"]
 
+# Test-Add-on-Programm für tests/addon_runtime.rs (nur mit Feature test-addon).
+[[bin]]
+name = "test_addon"
+path = "src/bin/test_addon.rs"
+required-features = ["test-addon"]
+
+[[test]]
+name = "addon_runtime"
+path = "tests/addon_runtime.rs"
+required-features = ["test-addon"]
+
+# Supervisor der Code-Add-ons (AD-4) mit echtem Test-Add-on-Prozess.
+[[test]]
+name = "addon_supervisor"
+path = "tests/addon_supervisor.rs"
+required-features = ["test-addon"]
+
 # Erzeugt resources/sketch-symbols.json (Symbole des Skizzier-Werkzeugs, nur Entwicklung).
 [[bin]]
 name = "build-sketch-symbols"
@@ -37,6 +54,11 @@ required-features = ["dev-tools"]
 [features]
 default = []
 dev-tools = []
+# NUR für lokale Update-Probeläufe (scripts/update-testfeed.mjs): erlaubt `VISUTEX_UPDATE_FEED` auch im
+# Release-Build. Die CI baut es nie (Prüfschritt in build.yml); Info zeigt „Testversion“.
+update-testfeed = []
+# Baut das Test-Add-on (src/bin/test_addon.rs) für die Integrationstests der Add-on-Laufzeit.
+test-addon = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -45,8 +67,12 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
+# Ein Prozess für alle Fenster (Doppelklick auf weitere Dateien → Fenster der laufenden App)
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Reguläre Ausdrücke für die Suche der Add-on-API (core/addon_api.rs; ohnehin über Tectonic im Baum)
+regex = "1"
 base64 = "0.23.1"
 # Prüfsummen für Dateinamen eingebetteter Bilder (VisuTeX-Kern)
 sha2 = "0.10"
@@ -70,9 +96,12 @@ svg2pdf = "0.13"
 flate2 = "1"
 # Add-ons als ZIP installieren, TeX-Bundle lesen/schreiben
 zip = { version = "8", default-features = false, features = ["deflate"] }
+# Word-Dokumente (.docx) lesen: XML-DOM ohne DTD/Entitäten (core/docx; liegt über usvg ohnehin im Baum)
+roxmltree = "0.20"
 # Zotero (lokale API / Better BibTeX) – Anfragen aus Rust, kein Browser-CORS;
 # Update-Suche über GitHub (HTTPS; rustls ist über Tectonic ohnehin enthalten)
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
+spellbook = "0.4.2"
 
 [dev-dependencies]
 
@@ -84,14 +113,29 @@ windows = { version = "0.61", features = [
   "Storage",
   "Storage_Streams",
   "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
   "Win32_UI_Shell",
 ] }
 windows-collections = "0.2"
+
+# Unix: Prozessgruppe, PR_SET_PDEATHSIG und Signale für Add-on-Prozesse (addon_runtime)
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Linux: D-Bus-Adresse genau so prüfen wie das Single-Instance-Plugin (gleiche zbus-Version)
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5.9", default-features = false }
 
 # Abhängigkeiten (v. a. die C-Engine von Tectonic, hayro, image) auch im
 # Debug-Build optimieren – sonst dauert jedes Kompilieren in `tauri dev` ein Vielfaches.
 [profile.dev.package."*"]
 opt-level = 2
+
+# Lokale Korrektur: Absturz bei Schriften mit fehlerhafter Namenstabelle (vendor/…/VISUTEX-PATCH.md)
+[patch.crates-io]
+tectonic_xetex_layout = { path = "vendor/tectonic_xetex_layout" }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

@@ -79,3 +79,12 @@ test("Umbelegen entfernt die Kombination beim bisherigen Befehl", () => {
   overrides = assignShortcut(overrides, "format.bold", ["Ctrl+B"]);
   assert.deepEqual(overrides, {});
 });
+
+test("Fensterwechsel (F41): Strg+Tab und Strg+Umschalt+Tab", () => {
+  assert.equal(comboFromEvent(key("Tab", "Tab", { ctrlKey: true })), "Ctrl+Tab");
+  assert.equal(comboFromEvent(key("Tab", "Tab", { ctrlKey: true, shiftKey: true })), "Ctrl+Shift+Tab");
+  const bindings = resolveBindings({});
+  assert.equal(bindings.get("Ctrl+Tab"), "window.next");
+  assert.equal(bindings.get("Ctrl+Shift+Tab"), "window.previous");
+  assert.equal(bindings.get("Ctrl+Alt+N"), "window.new");
+});
