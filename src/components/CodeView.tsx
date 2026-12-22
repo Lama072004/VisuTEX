@@ -4,6 +4,7 @@ import type { TexMessage } from "../api";
 import { explain } from "../latex/texErrors";
 import { useT } from "../i18n";
 import { monaco, registerLatex } from "../monaco/setup";
+import { ValueEcho } from "../monaco/valueEcho";
 
 /** Schreibmarke und sichtbarer Ausschnitt – für den Cursor-Sync beim Ansichtswechsel */
 export type CodeAnchor = { line: number; column: number; cursorVisible: boolean; topLine: number };
@@ -39,6 +40,7 @@ export default function CodeView({ value, onChange, theme, messages, reveal, han
   const t = useT();
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const echo = useRef(new ValueEcho());
   const callbacks = useRef({ onChange, onCompile, onSave, onCursorLine });
   callbacks.current = { onChange, onCompile, onSave, onCursorLine };
 
@@ -113,7 +115,11 @@ export default function CodeView({ value, onChange, theme, messages, reveal, han
         },
       };
     }
-    const subscription = editor.onDidChangeModelContent(() => callbacks.current.onChange(editor.getValue()));
+    const subscription = editor.onDidChangeModelContent(() => {
+      const text = editor.getValue();
+      echo.current.report(text);
+      callbacks.current.onChange(text);
+    });
     const cursor = editor.onDidChangeCursorPosition((event) => callbacks.current.onCursorLine?.(event.position.lineNumber));
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => callbacks.current.onCompile());
     editor.addCommand(monaco.KeyCode.F5, () => callbacks.current.onCompile());
@@ -132,7 +138,7 @@ export default function CodeView({ value, onChange, theme, messages, reveal, han
 
   useEffect(() => {
     const editor = editorRef.current;
-    if (editor && editor.getValue() !== value) {
+    if (editor && echo.current.isForeign(value, editor.getValue())) {
       const model = editor.getModel();
       if (model) {
         editor.pushUndoStop();

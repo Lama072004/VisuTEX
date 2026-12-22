@@ -6,6 +6,7 @@
  */
 import { useState } from "react";
 import { Copy, Package } from "lucide-react";
+import { AddonIcon } from "../components/AddonIcon";
 import { Modal } from "../components/Dialogs";
 import { useT } from "../i18n";
 import type { AddonDialogRequest, FieldValue } from "./addonUi";
@@ -28,7 +29,7 @@ export function AddonDialog({ request, onDone }: { request: AddonDialogRequest; 
 
   const badge = (
     <div className="addon-dialog-badge" title={t("Dieser Dialog stammt von einem Add-on.")}>
-      {request.addon.icon ? <img src={request.addon.icon} alt="" width={20} height={20} /> : <Package size={18} aria-hidden="true" />}
+      {request.addon.icon ? <AddonIcon icon="symbol.svg" icons={{ "symbol.svg": request.addon.icon }} /> : <Package size={18} aria-hidden="true" />}
       <span>
         {t("Add-on")}: <strong>{request.addon.name}</strong>
       </span>

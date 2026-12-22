@@ -324,7 +324,7 @@ export const STRUCTURES: StructureGroup[] = [
   {
     id: "limit",
     label: "Grenzwert und Log",
-    icon: String.raw`\lim_{n\to\infty}`,
+    icon: String.raw`\lim`,
     sections: [
       {
         label: "Funktionen",
@@ -371,7 +371,7 @@ export const STRUCTURES: StructureGroup[] = [
   {
     id: "matrix",
     label: "Matrix",
-    icon: String.raw`\begin{pmatrix}a&b\\c&d\end{pmatrix}`,
+    icon: String.raw`\left[\begin{smallmatrix}a&b\\c&d\end{smallmatrix}\right]`,
     sections: [
       {
         label: "Leere Matrizen",

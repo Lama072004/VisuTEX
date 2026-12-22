@@ -55,7 +55,12 @@ VisuTeX hat zwei Arbeitsbereiche, die jederzeit gewechselt werden können:
 
 - **Menüband:** Start (Schrift, Absatz, Formatvorlagen), Einfügen (Tabellen, Bilder, Formeln, Skizzen, Diagramme,
   Querverweise, Fußnoten, Umgebungen …), Layout (Seite, Ränder, Spalten, Sprache), Referenzen (Zitate, Verzeichnisse),
-  Überprüfen (Abgabe-Check, Versionsverlauf, Vergleichen), Ansicht.
+  Überprüfen (Abgabe-Check, Versionsverlauf, Vergleichen), Ansicht. Schaltflächen zeigen Symbol **und** Namen; nur
+  allgemein bekannte Zeichen (Fett, Zentriert, Liste …) kommen ohne aus.
+  - **Kurzbeschreibung:** Mauszeiger kurz auf einer Schaltfläche stehen lassen (oder mit Tab hingehen) – es erscheinen
+    Name, aktuelles Tastenkürzel und ein Satz, was sie tut. Gesperrte Schaltflächen nennen in der Code-Ansicht den Grund.
+  - **Schmales Fenster:** Gruppen klappen von rechts zu einem Knopf mit dem Gruppennamen ein (z. B. *Elemente ▾*); ein
+    Klick zeigt ihren ganzen Inhalt. Ab etwa 1700 px Breite ist alles offen.
 - **Schnellzugriff** (Titelleiste links, wie in Office): Speichern, Rückgängig, Wiederholen und beliebige weitere Befehle.
   Das kleine **▾** daneben blendet häufige Befehle ein/aus; *Weitere Befehle …* bzw. *Datei → Optionen →
   Symbolleiste für den Schnellzugriff* bietet alle Befehle zum Hinzufügen, Entfernen und Umsortieren (höchstens 16).
@@ -66,7 +71,7 @@ VisuTeX hat zwei Arbeitsbereiche, die jederzeit gewechselt werden können:
   Linux das E-Mail-Programm mit der Datei als Anhang. Außerdem: *Im Ordner anzeigen* und *Dateipfad kopieren*.
 - **Formeln (wie in Word/OneNote):** *Einfügen → Formel* (abgesetzt) bzw. *Inline-Formel* öffnet sofort ein leeres
   Formelfeld. Darin wird **grafisch** getippt: `/` erzeugt einen Bruch, `^` und `_` Hoch-/Tiefstellung, Tab bzw.
-  Pfeiltasten springen zwischen den Feldern (Zähler, Nenner, Grenzen …), `lpha` + Leertaste ergibt α. Sobald eine
+  Pfeiltasten springen zwischen den Feldern (Zähler, Nenner, Grenzen …), `\alpha` + Leertaste ergibt α. Sobald eine
   Formel ausgewählt ist, erscheint die Registerkarte **Formel**:
   - *Tools:* neue Formel, Formel im Text, **Häufige Formeln** (Pythagoras, Lösungsformel, binomischer Lehrsatz,
     Fourier-/Taylor-Reihe, Ohmsches Gesetz …).

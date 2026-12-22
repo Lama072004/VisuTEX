@@ -201,7 +201,9 @@ Details der Schnittstelle: [ADDONS-PROTOKOLL.md](ADDONS-PROTOKOLL.md).
 │   ├── main.tsx, App.tsx         Einstieg, Koordination (Zustand, Aktionen, Tastenkürzel)
 │   ├── api.ts                    typisierte Rust-Befehle (+ devMock.ts für den Browser)
 │   ├── components/               Ribbon, Datei-Bereich (Backstage), Dialoge, PDF-Vorschau,
-│   │                             Code-Ansicht, Lineal, Suche, Systemprüfung, Add-ons
+│   │                             Code-Ansicht, Lineal, Suche, Systemprüfung, Add-ons. Menüband: RibbonParts.tsx
+│   │                             (Bausteine für Dokument, Formel, Folien), ribbonFit.ts (Einklappen),
+│   │                             commandHints.ts + HoverTip.tsx (Kurzbeschreibungen)
 │   ├── addons/                   Add-ons mit Code, Fenster-Seite: Host-API (hostBridge.ts), Dialoge, Statuszeile,
 │   │                             Befehle in Menüband/Befehlspalette, Prozessanzeige der Verwaltung
 │   ├── editor/                   Tiptap: Schema (Node-testbar), Erweiterungen, NodeViews,

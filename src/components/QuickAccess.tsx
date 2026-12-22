@@ -73,8 +73,7 @@ import {
 } from "lucide-react";
 import type { LucideProps } from "lucide-react";
 import { useT } from "../i18n";
-import { SHORTCUT_CATEGORIES, bindingsFor, formatCombo } from "../shortcuts/shortcuts";
-import type { ShortcutOverrides } from "../shortcuts/shortcuts";
+import { SHORTCUT_CATEGORIES } from "../shortcuts/shortcuts";
 import {
   DEFAULT_QUICK_ACCESS,
   QUICK_ACCESS_LIMIT,
@@ -158,8 +157,6 @@ function commandLabel(id: string): string {
 
 type BarProps = {
   items: string[];
-  shortcuts: ShortcutOverrides;
-  language: string;
   /** Befehl gerade nicht anwendbar (z. B. Rückgängig in der Code-Ansicht) */
   isDisabled: (id: string) => boolean;
   onRun: (id: string) => void;
@@ -168,7 +165,7 @@ type BarProps = {
 };
 
 /** Schaltflächen in der Titelleiste plus ▾-Menü zum Anpassen. */
-export function QuickAccessBar({ items, shortcuts, language, isDisabled, onRun, onChange, onMoreOptions }: BarProps) {
+export function QuickAccessBar({ items, isDisabled, onRun, onChange, onMoreOptions }: BarProps) {
   const t = useT();
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -185,17 +182,13 @@ export function QuickAccessBar({ items, shortcuts, language, isDisabled, onRun, 
       window.removeEventListener("keydown", escape);
     };
   }, [menu]);
-  const title = (id: string) => {
-    const combo = bindingsFor(id, shortcuts)[0];
-    return combo ? `${t(commandLabel(id))} (${formatCombo(combo, language)})` : t(commandLabel(id));
-  };
   const suggestions = [...new Set([...QUICK_ACCESS_SUGGESTIONS, ...items])];
   return (
     <div className="quick-access" role="toolbar" aria-label={t("Symbolleiste für den Schnellzugriff")}>
       {items.map((id) => {
         const IconComponent = commandIcon(id);
         return (
-          <button key={id} type="button" className="icon-button" title={title(id)} aria-label={t(commandLabel(id))} disabled={isDisabled(id)} onClick={() => onRun(id)}>
+          <button key={id} type="button" className="icon-button" data-tip={id} aria-label={t(commandLabel(id))} disabled={isDisabled(id)} onClick={() => onRun(id)}>
             <IconComponent size={17} />
           </button>
         );
@@ -204,7 +197,7 @@ export function QuickAccessBar({ items, shortcuts, language, isDisabled, onRun, 
         <button
           type="button"
           className="icon-button quick-access-more"
-          title={t("Symbolleiste für den Schnellzugriff anpassen")}
+          data-tip="quickAccess.customize"
           aria-label={t("Symbolleiste für den Schnellzugriff anpassen")}
           aria-expanded={menu}
           onClick={() => setMenu((open) => !open)}

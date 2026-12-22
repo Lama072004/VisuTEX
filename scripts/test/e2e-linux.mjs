@@ -18,7 +18,13 @@ import { createUi } from "./e2e-bedienung.mjs";
 // `--nur <Teil des Namens>` führt nur passende Schritte aus (schneller beim Entwickeln)
 const only = process.argv.includes("--nur") ? process.argv[process.argv.indexOf("--nur") + 1] : null;
 const positional = process.argv.slice(2).filter((arg, index, all) => arg !== "--nur" && all[index - 1] !== "--nur");
-const steps = [...basisSchritte, ...szenarien].filter((step) => !only || only.split("|").some((part) => step.name.toLowerCase().includes(part.trim().toLowerCase())));
+// `E2E_MCP=<Datei.vtxaddon>`: zusätzlich das Add-on „MCP-Dienst“ an der echten App prüfen
+const mcp = process.env.E2E_MCP ? (await import("./e2e-mcp.mjs")).mcpSchritte : [];
+const teil = (process.env.E2E_TEIL ?? "").split("/").map(Number); // `E2E_TEIL=2/4`: nur dieser Teil (siehe e2e-parallel.mjs)
+const selected = [...basisSchritte, ...szenarien, ...mcp].filter((step) => !only || only.split("|").some((part) => step.name.toLowerCase().includes(part.trim().toLowerCase())));
+
+const steps = teil.length === 2 ? selected.filter((_, index) => Math.floor((index * teil[1]) / selected.length) === teil[0] - 1) : selected;
+const suffix = teil.length === 2 ? `-${teil[0]}` : "";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const target = process.env.CARGO_TARGET_DIR ?? join(homedir(), ".cache/visutex-target/app");
@@ -40,7 +46,7 @@ const env = {
   // kein Single-Instance: sonst übernähme eine laufende App des Nutzers
   DBUS_SESSION_BUS_ADDRESS: "disabled:",
 };
-const port = 4445;
+const port = 4445 + (teil.length === 2 ? teil[0] : 0);
 const driver = spawn("WebKitWebDriver", [`--port=${port}`], { env, stdio: ["ignore", "ignore", "pipe"] });
 let driverLog = "";
 driver.stderr.on("data", (chunk) => (driverLog += chunk));
@@ -95,7 +101,7 @@ try {
    */
   const closeWindow = () => call("DELETE", `${at}/window`);
   await wait(3000);
-  // breites Fenster: das Menüband zeigt alle Gruppen (schmale Fenster verstecken Knöpfe hinter „Weitere“)
+  // breites Fenster: das Menüband zeigt alle Gruppen offen (in schmalen Fenstern klappen sie ein)
   await call("POST", `${at}/window/rect`, { width: Number(process.env.E2E_BREITE ?? 1700), height: 1000 }).catch(() => undefined);
   await wait(500);
   await run(`for (let i = 0; i < 150 && !document.querySelector(".ProseMirror"); i++) await nap(200);`);
@@ -103,6 +109,10 @@ try {
   if (!href.startsWith("tauri://") && !href.startsWith("http://tauri.localhost")) {
     throw new Error(`Die App zeigt „${href}“ statt der Oberfläche: sie wurde ohne eingebettete Oberfläche gebaut. Neu bauen: npm run build && (cd src-tauri && cargo build --features tauri/custom-protocol) – nach jedem cargo test nötig.`);
   }
+  // Update-Suche aus: sonst legt sich „Update verfügbar“ über das Fenster, sobald es ein neueres Release gibt
+  await run(`localStorage.setItem("visutex-prefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("visutex-prefs") ?? "{}"), checkUpdates: false })); setTimeout(() => location.reload(), 50);`);
+  await wait(1500);
+  await run(`for (let i = 0; i < 150 && !document.querySelector(".ProseMirror"); i++) await nap(200); await nap(800);`);
   const ui = createUi({ call, at, run, screenshot, wait, profile });
   for (const step of steps) {
     try {
@@ -114,7 +124,7 @@ try {
     } catch (error) {
       failed += 1;
       report.push(`FEHLER ${step.name} – ${error.message}${process.env.E2E_STACK ? `\n${error.stack}` : ""}`);
-      await screenshot(`fehler-${failed}`).catch(() => undefined);
+      await screenshot(`fehler${suffix}-${failed}`).catch(() => undefined);
     }
     console.log(report.at(-1));
   }
@@ -128,6 +138,6 @@ try {
 }
 report.push(failed ? `${failed} Schritt(e) fehlgeschlagen` : "Alle Schritte bestanden");
 mkdirSync(join(root, "artifacts"), { recursive: true });
-writeFileSync(join(root, "artifacts/e2e-report.txt"), `${report.join("\n")}\n`);
-console.log(report.at(-1), "· Bericht: artifacts/e2e-report.txt");
+writeFileSync(join(root, `artifacts/e2e-report${suffix}.txt`), `${report.join("\n")}\n`);
+console.log(report.at(-1), `· Bericht: artifacts/e2e-report${suffix}.txt`);
 process.exit(failed ? 1 : 0);

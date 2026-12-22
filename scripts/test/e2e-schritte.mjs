@@ -76,7 +76,7 @@ export const steps = [
     run: async ({ run, screenshot }) => {
       const state = await run(`${EDITOR}
         paragraph("Kompilierprobe mit etwas Text."); await nap(300);
-        press("Kompilieren (F5)");
+        press("Kompilieren");
         for (let i = 0; i < 300 && !document.querySelector(".pdf-page img"); i++) await nap(300);
         return { pages: document.querySelectorAll(".pdf-page").length, image: !!document.querySelector(".pdf-page img"), error: document.querySelector(".pdf-error")?.textContent ?? "" };`);
       await screenshot("pdf");
@@ -176,7 +176,7 @@ export const steps = [
     name: "Folien als PDF vorführen, verknüpfte .ods lesen",
     run: async ({ run, screenshot, profile }) => {
       const state = await run(`${EDITOR}
-        press("Folien-Editor: Präsentationen"); await nap(2500);
+        press("Folien"); await nap(2500);
         // Text auf die erste Folie schreiben, sonst wäre die PDF-Seite leer
         const box = document.querySelector(".slide-canvas .slide-element.kind-text");
         const rect = box.getBoundingClientRect();
@@ -184,7 +184,7 @@ export const steps = [
         document.querySelector(".slide-canvas .ProseMirror")?.editor?.commands.insertContent("Vorführprobe"); await nap(600);
         document.querySelector(".slide-canvas .ProseMirror")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await nap(600);
         [...document.querySelectorAll(".slide-ribbon [role=tab]")].find((b) => b.textContent.trim() === "Bildschirmpräsentation")?.click(); await nap(400);
-        press("Die Folien mit LaTeX setzen");
+        press("Als PDF vorführen");
         for (let i = 0; i < 300 && !document.querySelector(".slide-presenter-page"); i++) await nap(300);
         const image = document.querySelector(".slide-presenter-page");
         return { image: !!image, width: image?.getBoundingClientRect().width ?? 0, count: document.querySelector(".slide-presenter-bar span")?.textContent ?? "" };`);
@@ -229,7 +229,7 @@ export const steps = [
       const state = await run(`${EDITOR}
         const text = editor.state.doc.textContent;
         const tables = document.querySelectorAll(".ProseMirror table").length;
-        press("Kompilieren (F5)") || press("PDF");
+        press("Kompilieren");
         for (let i = 0; i < 300 && document.querySelectorAll(".pdf-page img").length < 1; i++) await nap(300);
         await nap(1500);
         return { text: text.includes("Messaufbau"), tables, pages: document.querySelectorAll(".pdf-page").length };`);
@@ -243,7 +243,7 @@ export const steps = [
     name: "Folien-Editor öffnet, Master erreichbar",
     run: async ({ run, screenshot }) => {
       const state = await run(`${EDITOR}
-        press("Folien-Editor: Präsentationen"); await nap(2500);
+        press("Folien"); await nap(2500);
         [...document.querySelectorAll(".slide-ribbon [role=tab]")].find((b) => b.textContent.trim() === "Entwurf")?.click(); await nap(400);
         press("Folienmaster"); await nap(800);
         const layouts = document.querySelectorAll(".slide-thumb-name").length;

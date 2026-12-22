@@ -46,6 +46,7 @@ import { DialogProvider, useDialogs } from "./components/Dialogs";
 import { PageCanvas } from "./components/PageCanvas";
 import { PdfPreview } from "./components/PdfPreview";
 import type { CompileStatus } from "./components/PdfPreview";
+import { HoverTip } from "./components/HoverTip";
 import { Ribbon } from "./components/Ribbon";
 import type { ViewState } from "./components/Ribbon";
 import { Ruler } from "./components/Ruler";
@@ -567,6 +568,8 @@ function Workspace() {
     (value: string) => {
       addonBump();
       setCode(value);
+      // sofort, nicht erst beim nächsten Rendern: Strg+S direkt nach dem Tippen speichert sonst den alten Text
+      stateRef.current.code = value;
       if (value !== codeBase.current?.code) markDirty();
     },
     [markDirty, addonBump],
@@ -1234,6 +1237,7 @@ function Workspace() {
         exportSerial={serial.start}
         exportPdf={exportPdf}
       />
+      <HoverTip shortcuts={prefs.shortcuts} language={prefs.language} codeView={mode === "code"} />
     </div>
     </AddonCommandsContext.Provider>
   );

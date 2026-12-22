@@ -73,16 +73,32 @@ export function createUi({ call, at, run, screenshot, wait, profile }) {
       if (!point) throw new Error(`Bedienelement nicht gefunden: ${target}`);
       return point;
     },
+    /** Eingeklappte Gruppen des Menübands der Reihe nach öffnen, bis das Bedienelement darin auftaucht. */
+    async locateCollapsed(target) {
+      const count = await run(`return document.querySelectorAll(".ribbon-group.collapsed > .ribbon-dropdown > button").length;`);
+      for (let index = 0; index < count; index += 1) {
+        await run(`document.querySelectorAll(".ribbon-group.collapsed > .ribbon-dropdown > button")[${index}].click(); await nap(150);`);
+        const point = await ui.locate(target, ".ribbon-group-popover").catch(() => null);
+        if (point) return point;
+        await run(`document.querySelectorAll(".ribbon-group.collapsed > .ribbon-dropdown > button")[${index}].click(); await nap(100);`);
+      }
+      return null;
+    },
+    /** Mauszeiger auf ein Bedienelement setzen, ohne zu klicken. */
+    async hover(target, within = "document") {
+      const { x, y } = await ui.locate(target, within);
+      await send([{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", duration: 0, x: x - 3, y, origin: "viewport" }, { type: "pointerMove", duration: 50, x, y, origin: "viewport" }] }]);
+    },
     /** Mit der Maus klicken (echte Zeigerereignisse). */
     async click(target, { double = false, triple = false, within = "document", at: offset } = {}) {
       let point;
       try {
         point = await ui.locate(target, within);
       } catch (error) {
-        // Menüband zu schmal: der Knopf steckt hinter „Weitere“ (wie bei einer Person, die dort nachsieht)
-        if (within !== "document" || target === "Weitere") throw error;
-        await ui.click("Weitere");
-        point = await ui.locate(target, within);
+        // Menüband zu schmal: der Knopf steckt in einer eingeklappten Gruppe (wie bei einer Person, die dort nachsieht)
+        if (within !== "document" || target.startsWith("css:")) throw error;
+        point = await ui.locateCollapsed(target);
+        if (!point) throw error;
       }
       // gesperrte Schaltflächen werden oft kurz nach einer Eingabe frei (z. B. wenn der Code im Hintergrund entsteht)
       for (let attempt = 0; attempt < 25 && point.disabled; attempt += 1) {
@@ -181,7 +197,7 @@ export function createUi({ call, at, run, screenshot, wait, profile }) {
      */
     async compile(name) {
       await run(`window.__visutexLastCompile = null;`);
-      await ui.click("Kompilieren (F5)");
+      await ui.click("Kompilieren");
       const result = await run(`for (let i = 0; i < 300 && !window.__visutexLastCompile; i++) await nap(300); return window.__visutexLastCompile;`);
       if (!result) throw new Error("Kein Ergebnis vom Setzen");
       if (result.pdfId == null) return { errors: result.errors, text: "" };

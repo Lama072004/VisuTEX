@@ -100,6 +100,25 @@ impl CompileFailure {
     }
 }
 
+/// Fortschrittsmeldung der TeX-Engine für die Anzeige auf Deutsch (die Oberfläche übersetzt weiter,
+/// `src/workspace/useCompile.ts`); `None` bei Meldungen, die nur ins Protokoll gehören.
+fn progress_text(note: &str) -> Option<&str> {
+    let lower = note.to_lowercase();
+    if lower.starts_with("running tex") {
+        Some("TeX läuft …")
+    } else if lower.starts_with("rerunning tex") {
+        Some("TeX läuft erneut (Verweise) …")
+    } else if lower.starts_with("running bibtex") {
+        Some("Literaturverzeichnis wird erstellt …")
+    } else if lower.starts_with("running xdvipdfmx") {
+        Some("PDF wird geschrieben …")
+    } else if lower.starts_with("writing ") || lower.starts_with("skipped writing") {
+        None
+    } else {
+        Some(note)
+    }
+}
+
 /// Sammelt Tectonic-Meldungen und leitet Hinweise (z. B. Downloads) weiter.
 struct Collector<'a> {
     messages: Vec<String>,
@@ -118,7 +137,9 @@ impl StatusBackend for Collector<'_> {
             if text.to_lowercase().contains("running tex") {
                 self.tex_runs += 1;
             }
-            (self.progress)(&text);
+            if let Some(progress) = progress_text(&text) {
+                (self.progress)(progress);
+            }
         }
         self.messages.push(format!("{kind:?}: {text}"));
     }

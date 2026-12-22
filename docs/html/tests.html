@@ -111,6 +111,11 @@ code{font-size:13px}dt{font-weight:600;margin-top:6px}dd{margin:0}
   <time datetime="2026-12-18T19:28:12+01:00">2026-12-18 19:28:12+01:00</time>
   <dl><dt>Befehl</dt><dd><code>node scripts/test/run-all.mjs --voll --fenster</code>, danach <code>e2e-linux.mjs</code> erneut</dd><dt>Ergebnis</dt><dd>Rust 545, Frontend 198, Kompiliertests 31 (SVG→TikZ, Aufdecken = 3 Seiten), Fensterprüfung 14 + 61 Szenarien grün (SVG, Aufdecken, Vorschau der Beamer-Folie).</dd><dt>Beobachtung</dt><dd>Eine zusätzliche Schaltfläche („SVG als Zeichnung“) schiebt bei 1700 px Fensterbreite andere Knöpfe hinter „Weitere“; der Testtreiber sucht dort jetzt automatisch.</dd><dt>Nicht getestet</dt><dd>Dateidialog von SVG-Import und .oxt (nur Befehle und Rust-Tests); komplexe SVG aus Inkscape/Illustrator; Windows.</dd></dl>
 </article>
+<article id="T-0019" class="entry tests" data-type="tests" data-status="bestanden" data-time="2026-12-22T10:17:40+01:00" data-refs="D-011,P-018,P-021">
+  <h3>T-0019 · Menüband und MCP-Dienst: Gesamtlauf</h3>
+  <time datetime="2026-12-22T10:17:40+01:00">2026-12-22 10:17:40+01:00</time>
+  <dl><dt>Befehl</dt><dd><code>run-all.mjs --fenster</code>, danach <code>e2e-parallel.mjs 4</code>, <code>E2E_MCP=… e2e-linux.mjs --nur MCP:</code>, <code>cargo test</code> in addons/visutex-mcp</dd><dt>Ergebnis</dt><dd>Rust 546, Frontend 206, Übersetzungen 0 fehlend, Fensterprüfung 76 Schritte (73 parallel, 3 in der Wiederholung allein), MCP 46 Tests und 6 Schritte an der echten App mit allen 16 Werkzeugen.</dd><dt>Nicht getestet</dt><dd>Windows; MCP mit einem fremden Client wie Claude Code; Kompiliertests (--voll) nicht wiederholt, da kein Rust-Code geändert wurde.</dd></dl>
+</article>
 <!-- ENTRIES-END -->
 </main>
 <script>const f=document.getElementById('filter');if(f)f.addEventListener('input',()=>{const q=f.value.toLowerCase();for(const e of document.querySelectorAll('.entry'))e.hidden=!e.textContent.toLowerCase().includes(q);});</script>

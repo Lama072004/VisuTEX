@@ -36,9 +36,50 @@ fn target_dir(cache_dir: &Path, name: &str) -> PathBuf {
         .join(format!("{name}-{}", env!("CARGO_PKG_VERSION")))
 }
 
-/// Schreibt `bytes` nach `path`, falls die Datei fehlt oder eine andere Größe hat (atomar über eine Zwischendatei).
+/// Bis zu dieser Größe wird der ganze Inhalt verglichen.
+const FULL_COMPARE: usize = 4 << 20;
+
+/// Anfang des Teils, der zum Vergleich genügt. Kleine Dateien: alles. Große ZIP-Dateien (TeX-Bundle,
+/// ≈ 70 MB, bei jedem Start geprüft): das Inhaltsverzeichnis am Ende, es enthält die Prüfsummen
+/// aller Einträge.
+fn compare_from(bytes: &[u8]) -> usize {
+    if bytes.len() <= FULL_COMPARE {
+        return 0;
+    }
+    let fallback = bytes.len() - FULL_COMPARE;
+    // Endsatz: Kennung, …, an Stelle 16 der Beginn des Inhaltsverzeichnisses (32 Bit)
+    let search = &bytes[bytes.len() - (1 << 16)..];
+    search
+        .windows(4)
+        .rposition(|window| window == b"PK\x05\x06")
+        .and_then(|position| search.get(position + 16..position + 20))
+        .and_then(|field| field.try_into().ok())
+        .map(|field| u32::from_le_bytes(field) as usize)
+        .filter(|start| *start < bytes.len())
+        .unwrap_or(fallback)
+}
+
+/// Stimmt die Datei mit `bytes` überein? Die Größe allein genügt nicht: Vorabversionen teilen sich
+/// die Versionsnummer und damit den Ordner.
+fn is_current(path: &Path, bytes: &[u8]) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let same = || -> std::io::Result<bool> {
+        let mut file = std::fs::File::open(path)?;
+        if file.metadata()?.len() != bytes.len() as u64 {
+            return Ok(false);
+        }
+        let start = compare_from(bytes);
+        file.seek(SeekFrom::Start(start as u64))?;
+        let mut tail = Vec::with_capacity(bytes.len() - start);
+        file.read_to_end(&mut tail)?;
+        Ok(tail == bytes[start..])
+    };
+    same().unwrap_or(false)
+}
+
+/// Schreibt `bytes` nach `path`, falls die Datei fehlt oder abweicht (atomar über eine Zwischendatei).
 fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if std::fs::metadata(path).is_ok_and(|metadata| metadata.len() == bytes.len() as u64) {
+    if is_current(path, bytes) {
         return Ok(());
     }
     if let Some(parent) = path.parent() {
@@ -117,9 +158,16 @@ mod tests {
         let path = dir.join("a").join("b.txt");
         write_if_changed(&path, b"hallo").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"hallo");
-        // gleiche Größe → nicht neu geschrieben, andere Größe → ersetzt
+        // unverändert → nicht neu geschrieben
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        write_if_changed(&path, b"hallo").unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            written
+        );
+        // gleiche Größe, anderer Inhalt → ersetzt (Vorabversionen teilen sich den Ordner)
         write_if_changed(&path, b"welt!").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"hallo");
+        assert_eq!(std::fs::read(&path).unwrap(), b"welt!");
         write_if_changed(&path, b"neuer Inhalt").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"neuer Inhalt");
         // alte Versionen aufräumen
@@ -127,5 +175,29 @@ mod tests {
         remove_old_versions(&dir, "tex");
         assert!(!dir.join("mitgeliefert").join("tex-0.0.1").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn large_zip_files_are_compared_by_their_directory() {
+        use std::io::Write;
+        let archive = |text: &[u8]| {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let stored = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            zip.start_file("a.txt", stored).unwrap();
+            zip.write_all(text).unwrap();
+            zip.start_file("gross.bin", stored).unwrap();
+            zip.write_all(&vec![7u8; FULL_COMPARE + 1]).unwrap();
+            zip.finish().unwrap().into_inner()
+        };
+        let (old, new) = (archive(b"hallo"), archive(b"welt!"));
+        assert_eq!(old.len(), new.len());
+        // nur das Inhaltsverzeichnis wird gelesen, nicht die Daten davor
+        assert!(old.len() - compare_from(&old) < 1000);
+        let path = std::env::temp_dir().join(format!("visutex-zip-{}.zip", std::process::id()));
+        std::fs::write(&path, &old).unwrap();
+        assert!(is_current(&path, &old));
+        assert!(!is_current(&path, &new));
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -99,8 +99,53 @@ pub fn fill(value: &Value, row: &Row) -> Value {
     }
 }
 
+/// Platzhalternamen eines Dokuments.
+#[derive(Debug, Default)]
+pub struct Placeholders {
+    /// aus Texten und Textfeldern: müssen als Spalte vorhanden sein
+    pub text: BTreeSet<String>,
+    /// aus LaTeX- und Quelltext: `{{…}}` ist dort meist gewöhnliche Klammerung (`x^{{2}}`),
+    /// ersetzt werden deshalb nur bekannte Spalten
+    pub code: BTreeSet<String>,
+}
+
+impl Placeholders {
+    /// Namen aus Texten, die in `header` fehlen.
+    fn missing<'a>(&'a self, header: &[String]) -> Vec<&'a str> {
+        self.text
+            .iter()
+            .filter(|name| !header.contains(name))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// Wird mindestens eine Stelle ersetzt (oder als fehlend gemeldet)?
+    fn is_used(&self, header: &[String]) -> bool {
+        !self.text.is_empty() || self.code.iter().any(|name| header.contains(name))
+    }
+
+    /// Sammelt alle Platzhalter in `value`.
+    pub fn collect(&mut self, value: &Value) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|item| self.collect(item)),
+            Value::Object(object) => {
+                let is_code_block = object.get("type").and_then(Value::as_str) == Some("codeBlock");
+                for (key, item) in object {
+                    match key.as_str() {
+                        "sourceLatex" => {}
+                        "latex" | "code" => placeholders(item, &mut self.code),
+                        "content" if is_code_block => placeholders(item, &mut self.code),
+                        _ => self.collect(item),
+                    }
+                }
+            }
+            other => placeholders(other, &mut self.text),
+        }
+    }
+}
+
 /// Alle Platzhalternamen eines Werts.
-pub fn placeholders(value: &Value, found: &mut BTreeSet<String>) {
+fn placeholders(value: &Value, found: &mut BTreeSet<String>) {
     match value {
         Value::String(text) => {
             let mut rest = text.as_str();
@@ -158,18 +203,17 @@ pub fn run(
 ) -> Result<SerialResult, String> {
     let language = DocumentSettings::from_value(input.settings).language;
     let (header, rows) = read_table(input.data, &language)?;
-    let mut used = BTreeSet::new();
-    placeholders(input.document, &mut used);
-    placeholders(input.settings, &mut used);
-    let unknown: Vec<&String> = used.iter().filter(|name| !header.contains(name)).collect();
-    if used.is_empty() {
+    let mut used = Placeholders::default();
+    used.collect(input.document);
+    used.collect(input.settings);
+    if !used.is_used(&header) {
         return Err("Das Dokument enthält keine Platzhalter wie {{Name}}.".into());
     }
-    if !unknown.is_empty() {
-        let names: Vec<&str> = unknown.iter().map(|name| name.as_str()).collect();
+    let missing = used.missing(&header);
+    if !missing.is_empty() {
         return Err(format!(
             "Diese Platzhalter fehlen als Spalte in der Datei: {}",
-            names.join(", ")
+            missing.join(", ")
         ));
     }
     std::fs::create_dir_all(input.folder)
@@ -246,9 +290,39 @@ mod tests {
         );
         assert_eq!(filled["content"][1]["attrs"]["src"], "data:{{Name}}");
         assert_eq!(filled["content"][1]["attrs"]["caption"], "für Erika");
-        let mut names = BTreeSet::new();
-        placeholders(&document, &mut names);
-        assert!(names.contains("Name") && names.contains("Note") && names.contains("x"));
+        let mut names = Placeholders::default();
+        names.collect(&document);
+        let header = ["Name".to_string(), "Note".to_string()];
+        assert!(names.text.contains("Name") && names.text.contains("Note"));
+        assert_eq!(names.missing(&header), ["x"]);
+    }
+
+    #[test]
+    fn double_braces_in_formulas_and_code_are_no_missing_columns() {
+        let header = ["Name".to_string(), "Note".to_string()];
+        let document = json!({ "type": "doc", "content": [
+            { "type": "paragraph", "content": [
+                { "type": "text", "text": "Hallo {{Name}}" },
+                { "type": "inlineMath", "attrs": { "latex": "x^{{2}} = {{Note}}" } }
+            ] },
+            { "type": "tikzBlock", "attrs": { "code": "\\node {{A}};" } },
+            { "type": "codeBlock", "content": [{ "type": "text", "text": "{{ item }}" }] }
+        ] });
+        let mut names = Placeholders::default();
+        names.collect(&document);
+        assert!(names.missing(&header).is_empty(), "{names:?}");
+        // bekannte Spalten werden auch in Formeln eingesetzt, der Rest bleibt stehen
+        let filled = fill(&document, &row());
+        assert_eq!(
+            filled["content"][0]["content"][1]["attrs"]["latex"],
+            "x^{{2}} = 1,3"
+        );
+        assert_eq!(filled["content"][1]["attrs"]["code"], "\\node {{A}};");
+        // nur Klammern in Formeln: kein Serienbrief
+        let mut only_math = Placeholders::default();
+        only_math.collect(&json!({ "attrs": { "latex": "x^{{2}}" } }));
+        assert!(!only_math.is_used(&header));
+        assert!(names.is_used(&header));
     }
 
     #[test]

@@ -463,6 +463,7 @@ export function createRibbonActions(context: RibbonActionsContext): RibbonAction
     },
     cropImage: async () => {
       if (!editor) return;
+      const position = selectedBlock(editor, "image");
       const [left, bottom, right, top] = String(editor.getAttributes("image").crop ?? "").split(/\s+/).map((part) => Number(part) || 0);
       const field = (name: string, label: string, value: number) => ({ kind: "number" as const, name, label, value, min: 0, max: 500, step: 0.5, unit: "mm" });
       const values = await dialogs.form({
@@ -472,11 +473,12 @@ export function createRibbonActions(context: RibbonActionsContext): RibbonAction
       });
       if (!values) return;
       const parts = ["left", "bottom", "right", "top"].map((key) => Math.max(0, Number(values[key]) || 0));
-      editor.chain().focus().updateAttributes("image", { crop: parts.some((part) => part > 0) ? parts.join(" ") : "" }).run();
+      updateBlock(editor, "image", position, { crop: parts.some((part) => part > 0) ? parts.join(" ") : "" });
     },
     editImage: async () => {
       if (!editor) return;
       const attrs = editor.getAttributes("image");
+      const position = selectedBlock(editor, "image");
       const values = await dialogs.form({
         title: t("Bild"),
         fields: [
@@ -500,22 +502,20 @@ export function createRibbonActions(context: RibbonActionsContext): RibbonAction
         ],
       });
       if (values) {
-        editor
-          .chain()
-          .focus()
-          .updateAttributes("image", {
-            caption: String(values.caption),
-            label: String(values.label),
-            placement: String(values.placement),
-            widthPercent: Math.min(100, Math.max(5, Number(values.widthPercent))),
-            latexPath: String(values.latexPath).replace(/\\/g, "/"),
-          })
-          .run();
+        updateBlock(editor, "image", position, {
+          caption: String(values.caption),
+          label: String(values.label),
+          placement: String(values.placement),
+          widthPercent: Math.min(100, Math.max(5, Number(values.widthPercent))),
+          latexPath: String(values.latexPath).replace(/\\/g, "/"),
+        });
       }
     },
     replaceImage: async () => {
+      if (!editor) return;
+      const position = selectedBlock(editor, "image");
       const image = await chooseImage();
-      if (image) editor?.chain().focus().updateAttributes("image", { latexPath: image.latexPath, src: null }).run();
+      if (image) updateBlock(editor, "image", position, { latexPath: image.latexPath, src: null });
     },
     compile: () => {
       setView((value) => ({ ...value, showPdf: true }));

@@ -2985,6 +2985,7 @@ pub fn run_with(assets: embedded::EmbeddedAssets) {
                 if let Ok(dir) = data_dir(&handle) {
                     setup::refresh_after_update(&dir);
                 }
+                updates::remove_leftovers(&cache_dir_root(&handle).join("update"));
             });
             // Add-ons mit Code: Supervisor der App; aktivierte starten ≈ 2 s nach dem ersten Fenster.
             // Nach einem Absturz liegengebliebene Zwischenordner der Add-on-Installation aufräumen

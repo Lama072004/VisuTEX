@@ -39,8 +39,6 @@ export function TitleBar({ prefs, setPrefs, mode, docState, dirty, customPreambl
       <div className="titlebar-actions">
         <QuickAccessBar
           items={prefs.quickAccess}
-          shortcuts={prefs.shortcuts}
-          language={prefs.language}
           isDisabled={(id) => SHORTCUT_COMMANDS.find((command) => command.id === id)?.scope === "editor" && mode !== "visual"}
           onRun={(id) => void runShortcut(id)}
           onChange={(quickAccess) => setPrefs((current) => ({ ...current, quickAccess }))}
@@ -55,21 +53,28 @@ export function TitleBar({ prefs, setPrefs, mode, docState, dirty, customPreambl
       </div>
       <div className="titlebar-actions right">
         <div className="segmented" role="group" aria-label={t("Ansicht")}>
-          <button type="button" className={mode === "visual" ? "active" : ""} onClick={() => void setMode("visual")}>
+          <button type="button" className={mode === "visual" ? "active" : ""} data-tip="view.visual" onClick={() => void setMode("visual")}>
             <Eye size={15} /> {t("Visuell")}
           </button>
-          <button type="button" className={mode === "code" ? "active" : ""} onClick={() => void setMode("code")}>
+          <button type="button" className={mode === "code" ? "active" : ""} data-tip="view.code" onClick={() => void setMode("code")}>
             <Braces size={15} /> LaTeX
           </button>
-          <button type="button" title={t("Folien-Editor: Präsentationen frei gestalten (Export als LaTeX-Beamer)")} onClick={showSlides}>
+          <button type="button" data-tip="view.slides" onClick={showSlides}>
             <Presentation size={15} /> {t("Folien")}
           </button>
         </div>
-        <button type="button" className={`icon-button${view.showPdf ? " active" : ""}`} title={t("PDF-Vorschau ein/aus")} onClick={() => setView((value) => ({ ...value, showPdf: !value.showPdf }))}>
-          <PanelRight size={17} />
+        <button
+          type="button"
+          className={`titlebar-toggle${view.showPdf ? " active" : ""}`}
+          data-tip="view.togglePdf"
+          aria-label={t("PDF-Vorschau")}
+          aria-pressed={view.showPdf}
+          onClick={() => setView((value) => ({ ...value, showPdf: !value.showPdf }))}
+        >
+          <PanelRight size={15} /> {t("Vorschau")}
         </button>
-        <button type="button" className="primary small" title={t("Kompilieren (F5)")} disabled={view.compiling} onClick={() => actions.compile()}>
-          <Play size={14} /> {view.compiling ? t("Kompiliere …") : t("PDF")}
+        <button type="button" className="primary small" data-tip="file.compile" disabled={view.compiling} onClick={() => actions.compile()}>
+          <Play size={14} /> {view.compiling ? t("Kompiliere …") : t("Kompilieren")}
         </button>
       </div>
     </header>

@@ -99,6 +99,10 @@ export function collectKeys() {
       }
       for (const match of text.matchAll(TEXT_VALUES)) add(match[1], file);
     }
+    // Kurzbeschreibungen der Schaltflächen: `"kennung": "Text"`
+    if (relativePath === "components/commandHints.ts") {
+      for (const match of text.matchAll(/^\s*"[^"]+":\s*"((?:[^"\\]|\\.)*)"/gm)) add(JSON.parse(`"${match[1]}"`), file);
+    }
     // Formel-Galerien: Vorlagen `t(String.raw`…`, "Titel")` und Symboltitel `{ "\\circ": "Grad" }`
     if (relativePath === "math/mathCatalog.ts") {
       for (const match of text.matchAll(/`,\s*"((?:[^"\\]|\\.)*)"\s*\)/g)) add(JSON.parse(`"${match[1]}"`), file);

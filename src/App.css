@@ -53,6 +53,12 @@
   /* Große, gescrollte Flächen (Seiten): feine Kante ohne Unschärfe – weiche Schatten ruckeln auf schwacher Hardware,
      vor allem unter Linux (WebKitGTK) */
   --shadow-page: 0 0 0 1px rgba(0, 0, 0, 0.16);
+  /* Symbolfarben im Menüband (Kontrast ≥ 4,5 : 1) */
+  --tone-blue: #1d5fd1;
+  --tone-green: #1f7a43;
+  --tone-orange: #a8480a;
+  --tone-violet: #6d3fc4;
+  --tone-teal: #0f706a;
   --radius: 6px;
   --ui-font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
@@ -70,6 +76,11 @@
   --workspace-bg: #18191b;
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.5), 0 6px 18px rgba(0, 0, 0, 0.35);
   --shadow-page: 0 0 0 1px rgba(0, 0, 0, 0.6);
+  --tone-blue: #82b1ff;
+  --tone-green: #74cf9b;
+  --tone-orange: #f2a865;
+  --tone-violet: #bda4ff;
+  --tone-teal: #62d0c4;
   color-scheme: dark;
 }
 
@@ -291,7 +302,21 @@ input[type="color"] {
   background: #fff;
   color: var(--accent-text);
 }
-.titlebar button.primary {
+.titlebar-toggle {
+  border-color: transparent;
+  background: transparent;
+  color: #fff;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.titlebar-toggle:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+.titlebar-toggle.active {
+  background: rgba(255, 255, 255, 0.26);
+}
+.titlebar button.primary,
+.titlebar button.primary:hover:not(:disabled) {
   background: #fff;
   color: var(--accent-text);
   border-color: #fff;
@@ -401,12 +426,16 @@ input[type="color"] {
   background: var(--surface);
 }
 .ribbon-tab {
+  gap: 7px;
   border: none;
   border-radius: 0;
   background: transparent;
-  padding: 7px 14px 6px;
+  padding: 7px 13px 6px;
   border-bottom: 3px solid transparent;
   color: var(--text-muted);
+}
+.ribbon-tab svg {
+  flex: none;
 }
 .ribbon-tab:hover:not(:disabled) {
   background: var(--surface-2);
@@ -426,18 +455,19 @@ input[type="color"] {
   background: var(--accent-strong);
 }
 .ribbon-tab.contextual {
-  color: #b45309;
+  color: var(--tone-orange);
 }
 .ribbon-tab.contextual.active {
   border-bottom-color: #d97706;
-  color: #b45309;
+  color: var(--tone-orange);
 }
 .ribbon-content {
   display: flex;
   align-items: stretch;
   gap: 4px;
   padding: 6px 8px 4px;
-  min-height: 96px;
+  /* drei Zeilen kleiner Schaltflächen + Gruppenname: in jedem Reiter gleich hoch */
+  height: 110px;
   background: var(--surface-2);
   border-top: 1px solid var(--border);
   overflow: hidden;
@@ -445,30 +475,37 @@ input[type="color"] {
 }
 .ribbon-group-wrapper {
   display: flex;
+  flex: none;
 }
 .ribbon-group {
   display: flex;
   flex-direction: column;
-  padding: 0 8px;
+  padding: 0 6px;
   border-right: 1px solid var(--border);
 }
 .ribbon-group-content {
   display: flex;
-  align-items: flex-start;
-  gap: 3px;
-  flex: 1;
+  align-items: stretch;
+  gap: 4px;
+  height: 78px;
 }
 .ribbon-group-label {
   text-align: center;
   font-size: 11px;
   color: var(--text-muted);
-  padding-top: 3px;
+  padding-top: 4px;
   white-space: nowrap;
 }
 .ribbon-stack {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+}
+/* eine oder zwei Zeilen (Zoom, Schrift, Absatz) stehen in der Mitte statt oben */
+.ribbon-stack:has(> .ribbon-row:only-child),
+.ribbon-stack:has(> .ribbon-row:nth-child(2):last-child) {
+  justify-content: center;
+  gap: 6px;
 }
 .ribbon-row {
   display: flex;
@@ -478,9 +515,19 @@ input[type="color"] {
 .ribbon-button {
   border-color: transparent;
   background: transparent;
-  padding: 4px 5px;
+  gap: 5px;
+  padding: 2px 6px;
   border-radius: 4px;
-  min-height: 28px;
+  min-height: 24px;
+  justify-content: flex-start;
+  font-size: 12px;
+}
+.ribbon-button svg {
+  flex: none;
+}
+.ribbon-button.icon-only {
+  padding: 4px 5px;
+  min-height: 26px;
 }
 .ribbon-button.active {
   background: var(--accent-soft);
@@ -489,30 +536,99 @@ input[type="color"] {
 }
 .ribbon-button.large {
   flex-direction: column;
-  gap: 3px;
-  min-width: 58px;
+  gap: 5px;
+  min-width: 62px;
   /* breit genug für das längste Einzelwort („Literaturverzeichnis“), sonst ragt es aus der Schaltfläche */
-  max-width: 112px;
-  height: 66px;
-  padding: 5px 6px;
-  justify-content: flex-start;
+  max-width: 128px;
+  height: 78px;
+  padding: 7px 6px 4px;
   white-space: normal;
 }
 .ribbon-button-label {
-  font-size: 11.5px;
-  line-height: 1.15;
+  font-size: 12px;
+  line-height: 1.2;
   text-align: center;
+}
+.ribbon-button-name {
+  line-height: 1.2;
+}
+/* wenig Platz: Gruppe als eine Schaltfläche, der Inhalt klappt darunter auf */
+.ribbon-group-popover {
+  max-height: none;
+  padding: 10px;
+}
+/* gesperrte Schaltflächen: Mausereignisse gehen an die Leiste, die Kurzbeschreibung erscheint trotzdem (HoverTip) */
+.ribbon [data-tip]:disabled,
+.titlebar [data-tip]:disabled,
+.slide-editor-header [data-tip]:disabled {
+  pointer-events: none;
 }
 .ribbon-button.with-caret .caret {
   opacity: 0.6;
+}
+.ribbon-dropdown > .ribbon-button:not(.large):not(.icon-only) {
+  width: 100%;
+}
+.ribbon-dropdown > .ribbon-button:not(.large):not(.icon-only) .caret {
+  margin-left: auto;
 }
 .ribbon-button.large.with-caret {
   position: relative;
 }
 .ribbon-button.large.with-caret .caret {
   position: absolute;
-  bottom: 2px;
-  right: 2px;
+  bottom: 1px;
+  left: calc(50% - 6px);
+}
+.ribbon-caption {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 4px 2px 2px;
+}
+.tone-blue .ribbon-button:not(.active) > svg:first-child { color: var(--tone-blue); }
+.tone-green .ribbon-button:not(.active) > svg:first-child { color: var(--tone-green); }
+.tone-orange .ribbon-button:not(.active) > svg:first-child { color: var(--tone-orange); }
+.tone-violet .ribbon-button:not(.active) > svg:first-child { color: var(--tone-violet); }
+.tone-teal .ribbon-button:not(.active) > svg:first-child { color: var(--tone-teal); }
+
+/* Kurzbeschreibung beim Überfahren (HoverTip.tsx) */
+.hover-tip {
+  position: fixed;
+  z-index: 500;
+  max-width: 320px;
+  padding: 8px 11px 9px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+.hover-tip-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 2px;
+}
+.hover-tip-title strong {
+  font-weight: 600;
+}
+.hover-tip kbd {
+  flex: none;
+  padding: 0 5px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.hover-tip-note {
+  margin-top: 5px;
+  color: var(--text-muted);
 }
 .ribbon-select {
   height: 26px;
@@ -527,13 +643,19 @@ input[type="color"] {
   width: 62px;
 }
 .spacing-select {
-  width: 104px;
+  width: 114px;
 }
 .ribbon-text-button {
   border-color: transparent;
   background: transparent;
   padding: 3px 8px;
   font-size: 12px;
+}
+.ribbon-stack > .ribbon-checkbox,
+.ribbon-stack > .ribbon-radio {
+  min-height: 24px;
+  padding: 0 6px;
+  white-space: nowrap;
 }
 .ribbon-checkbox,
 .ribbon-label {
@@ -1037,6 +1159,10 @@ input[type="color"] {
   font-size: 18px;
   height: 22px;
   line-height: 22px;
+}
+.addon-button .addon-icon.svg {
+  width: 24px;
+  height: 24px;
 }
 /* SVG-Symbole von Add-ons: einfarbige (currentColor) als Maske in Textfarbe, sonst als Bild */
 .addon-icon.svg,
@@ -4668,13 +4794,21 @@ math-field.math-field::part(virtual-keyboard-toggle) {
 .math-structure-icon .katex {
   font-size: 1.3em;
 }
+/* drei Zeilen wie die übrigen kleinen Schaltflächen, Formelzeichen als Symbol */
 .math-structures {
-  display: flex;
+  display: grid;
+  grid-template-rows: repeat(3, 24px);
+  grid-auto-flow: column;
   gap: 2px;
-  flex-wrap: nowrap;
 }
-.math-structure-button.large {
-  min-width: 52px;
+.math-structure-button:not(.large) {
+  max-height: 24px;
+}
+.math-structure-button:not(.large) .math-structure-icon {
+  width: 30px;
+  min-height: 0;
+  height: 20px;
+  font-size: 9px;
 }
 .math-symbols {
   display: flex;
@@ -4689,7 +4823,7 @@ math-field.math-field::part(virtual-keyboard-toggle) {
   display: grid;
   grid-template-columns: repeat(10, 1fr);
   gap: 1px;
-  max-height: 58px;
+  height: 49px;
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -4699,7 +4833,7 @@ math-field.math-field::part(virtual-keyboard-toggle) {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 28px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 3px;
@@ -5042,9 +5176,8 @@ math-field.math-field::part(virtual-keyboard-toggle) {
   border-radius: 6px;
   font-size: 12px;
 }
-.addon-dialog-badge img {
+.addon-dialog-badge .addon-icon {
   flex: none;
-  object-fit: contain;
 }
 .addon-dialog-text {
   white-space: pre-wrap;

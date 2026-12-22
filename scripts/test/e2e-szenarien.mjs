@@ -691,15 +691,15 @@ export const szenarien = [
     run: async ({ ui, run }) => {
       await ui.reset();
       await ui.type("Vorschauprobe");
-      await ui.click("Kompilieren (F5)");
+      await ui.click("Kompilieren");
       await run(`for (let i = 0; i < 300 && !document.querySelector(".pdf-page img, .pdf-page svg, .pdf-page canvas"); i++) await nap(300);`);
       const pages = await run(`return document.querySelectorAll(".pdf-page").length;`);
       expect(pages >= 1, `keine PDF-Seite (${pages})`);
       await ui.screenshot("vorschau");
-      await ui.click("PDF-Vorschau ein/aus");
+      await ui.click("PDF-Vorschau", { within: ".titlebar" });
       await ui.wait(400);
       expect((await run(`return document.querySelectorAll(".pdf-page").length;`)) === 0, "PDF-Vorschau blieb sichtbar");
-      await ui.click("PDF-Vorschau ein/aus");
+      await ui.click("PDF-Vorschau", { within: ".titlebar" });
     },
   },
   {
@@ -1020,7 +1020,7 @@ export const szenarien = [
     run: async ({ ui, run, profile }) => {
       await ui.reset();
       const findings = [];
-      for (const [width, tab] of [1700, 1200, 900].flatMap((w) => ["Start", "Einfügen", "Layout", "Referenzen", "Überprüfen", "Ansicht"].map((t) => [w, t]))) {
+      for (const [width, tab] of [1700, 1400, 1200, 900].flatMap((w) => ["Start", "Einfügen", "Layout", "Referenzen", "Überprüfen", "Ansicht"].map((t) => [w, t]))) {
         if ((await run(`return window.innerWidth;`)) !== width) await ui.resize(width);
         await ui.tab(tab);
         await ui.wait(300);
@@ -1043,6 +1043,12 @@ export const szenarien = [
             labels.push({ name: button.getAttribute("aria-label"), left, right, top, bottom, clipped: left < box.left - 1 || right > box.right + 1 });
           }
           const problems = [];
+          // Symbol UND Name: nur ausdrücklich als icon-only gekennzeichnete Schaltflächen kommen ohne aus
+          for (const button of document.querySelectorAll(".ribbon .ribbon-button:not(.icon-only)")) if (visible(button) && !button.innerText.trim()) problems.push("ohne sichtbaren Namen: " + button.getAttribute("aria-label"));
+          for (const button of document.querySelectorAll(".ribbon .ribbon-button")) if (visible(button) && !button.dataset.tip) problems.push("ohne Kurzbeschreibung: " + button.getAttribute("aria-label"));
+          const height = document.querySelector(".ribbon-content").offsetHeight;
+          if (height !== 110) problems.push("Höhe springt: " + height + " px");
+          if (document.querySelector(".ribbon-more")) problems.push("Gruppen unter „Weitere“ versteckt");
           for (const l of labels) if (l.clipped) problems.push("ragt aus der Schaltfläche: " + l.name);
           for (let i = 0; i < labels.length; i++) for (let j = i + 1; j < labels.length; j++) {
             const a = labels[i], b = labels[j];
@@ -1057,6 +1063,41 @@ export const szenarien = [
       await ui.resize(1700);
       await ui.screenshot("menueband");
       expect(findings.length === 0, findings.join("\n"));
+    },
+  },
+  {
+    name: "Szenario Kurzbeschreibung: beim Überfahren, mit Tastenkürzel, bei gesperrten Schaltflächen, im schmalen Fenster",
+    run: async ({ ui, run }) => {
+      await ui.reset();
+      const tip = () => run(`for (let i = 0; i < 20 && !document.querySelector(".hover-tip"); i++) await nap(100); const t = document.querySelector(".hover-tip"); if (!t) return null; const r = t.getBoundingClientRect(); return { text: t.innerText, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, described: document.querySelector("[aria-describedby=hover-tip]")?.getAttribute("aria-label") ?? "" };`);
+      const gone = () => run(`for (let i = 0; i < 20 && document.querySelector(".hover-tip"); i++) await nap(100); return !document.querySelector(".hover-tip");`);
+      await ui.tab("Start");
+      await ui.hover("Fett");
+      const bold = await tip();
+      expect(bold && /Fett/.test(bold.text) && /Strg\+B/.test(bold.text) && /fett setzen/.test(bold.text), `Fett: ${JSON.stringify(bold)}`);
+      expect(bold.described === "Fett" && bold.inside, `aria-describedby/Lage: ${JSON.stringify(bold)}`);
+      await ui.screenshot("kurzbeschreibung");
+      // Klicken blendet sie aus, der Befehl wirkt
+      await ui.click("Fett");
+      expect(await gone(), "bleibt nach dem Klick stehen");
+      // gesperrte Schaltfläche in der Code-Ansicht: Beschreibung mit Hinweis
+      await ui.tab("Einfügen");
+      await ui.click("LaTeX", { within: ".titlebar" });
+      await ui.wait(600);
+      await ui.hover("Seitenumbruch");
+      const locked = await tip();
+      expect(locked && /visuellen Ansicht/.test(locked.text), `gesperrt: ${JSON.stringify(locked)}`);
+      await ui.click("Visuell", { within: ".titlebar" });
+      await ui.wait(600);
+      // schmales Fenster: eingeklappte Gruppe öffnet sich, der Befehl darin funktioniert, die Gruppe schließt danach
+      await ui.resize(1000);
+      const collapsed = await run(`return [...document.querySelectorAll(".ribbon-group.collapsed")].map((g) => g.getAttribute("aria-label"));`);
+      expect(collapsed.includes("Elemente"), `nicht eingeklappt: ${collapsed.join()}`);
+      await ui.click("Vertikaler Abstand");
+      const state = await run(`await nap(300); return { dialog: !!document.querySelector(".modal"), open: !!document.querySelector(".ribbon-group-popover") };`);
+      await ui.key("Escape");
+      await ui.resize(1700);
+      expect(state.dialog && !state.open, JSON.stringify(state));
     },
   },
   {
@@ -1508,7 +1549,7 @@ export const szenarien = [
         const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
         const backgroundOf = (el) => { for (let e = el; e; e = e.parentElement) { const c = parse(getComputedStyle(e).backgroundColor); if (c.length < 4 || c[3] > 0.9) return c.slice(0, 3); } return [255, 255, 255]; };
         const bad = [];
-        for (const el of document.querySelectorAll(".ribbon-button-label, .ribbon-tab, .ribbon-group-label, .statusbar, .status-bar, .pane-title")) {
+        for (const el of document.querySelectorAll(".ribbon-button-label, .ribbon-button-name, .ribbon-tab, .ribbon-group-label, .statusbar, .status-bar, .pane-title")) {
           const r = el.getBoundingClientRect(); if (r.width === 0 || !el.textContent.trim()) continue;
           const fg = parse(getComputedStyle(el).color).slice(0, 3), bg = backgroundOf(el);
           const a = lum(fg), b = lum(bg); const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);

@@ -439,6 +439,40 @@ fn unique_download(work_dir: &Path) -> PathBuf {
     work_dir.join(format!("update-{}-{counter}.download", std::process::id()))
 }
 
+/// Dateinamen der Installationsprogramme im Arbeitsordner.
+const SETUP_FILE: &str = "VisuTeX-Setup.exe";
+const MSI_FILE: &str = "VisuTeX-Update.msi";
+/// Aus dem ZIP der portablen Version geholte Programmdatei.
+const EXTRACTED_FILE: &str = "update.exe";
+/// So lange bleiben sie liegen: ein gerade gestartetes Installationsprogramm braucht seine Datei noch.
+const LEFTOVER_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// Löscht beim Start Installationsprogramme und abgebrochene Downloads früherer Updates (je
+/// mehrere hundert MB). Das Protokoll `update-msi.log` und Pakete (`.deb`/`.rpm`) bleiben.
+pub fn remove_leftovers(work_dir: &Path) {
+    remove_leftovers_older_than(work_dir, LEFTOVER_AGE);
+}
+
+fn remove_leftovers_older_than(work_dir: &Path, age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(work_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ours = matches!(name.as_str(), SETUP_FILE | MSI_FILE | EXTRACTED_FILE)
+            || (name.starts_with("update-") && name.ends_with(".download"));
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|elapsed| elapsed >= age);
+        if ours && old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Ergebnis des Downloads eines deb/rpm-Pakets.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -562,9 +596,9 @@ pub fn install(
     download_verified(asset, &download, progress)?;
     if lower.ends_with("-setup.exe") || lower.ends_with(".msi") {
         let installer = work_dir.join(if lower.ends_with(".msi") {
-            "VisuTeX-Update.msi"
+            MSI_FILE
         } else {
-            "VisuTeX-Setup.exe"
+            SETUP_FILE
         });
         let _ = std::fs::remove_file(&installer);
         crate::files::replace_with(&download, &installer).map_err(|error| error.to_string())?;
@@ -573,7 +607,7 @@ pub fn install(
     }
     // ZIP (portable Version): Programmdatei herausholen
     let new_file = if asset.name.to_lowercase().ends_with(".zip") {
-        let extracted = work_dir.join("update.exe");
+        let extracted = work_dir.join(EXTRACTED_FILE);
         extract_exe(&download, &extracted)?;
         let _ = std::fs::remove_file(&download);
         extracted
@@ -808,6 +842,26 @@ mod tests {
             result.is_err(),
             "Weiterleitung auf fremden Host muss scheitern"
         );
+    }
+
+    #[test]
+    fn removes_old_installers_but_keeps_log_and_packages() {
+        let dir = std::env::temp_dir().join(format!("visutex-reste-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ours = [SETUP_FILE, MSI_FILE, EXTRACTED_FILE, "update-12-0.download"];
+        let kept = ["update-msi.log", "visutex_0.2.2_amd64.deb"];
+        for name in ours.iter().chain(&kept) {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        // frisch: das Installationsprogramm läuft womöglich noch
+        remove_leftovers(&dir);
+        assert!(ours.iter().all(|name| dir.join(name).exists()));
+        remove_leftovers_older_than(&dir, std::time::Duration::ZERO);
+        assert!(ours.iter().all(|name| !dir.join(name).exists()));
+        assert!(kept.iter().all(|name| dir.join(name).exists()));
+        remove_leftovers(&dir.join("fehlt"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

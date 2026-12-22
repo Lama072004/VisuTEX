@@ -63,6 +63,14 @@ export type DocumentFilesContext = {
   setModeState: Dispatch<SetStateAction<"visual" | "code">>;
 };
 
+/** Neues Dokument oben beginnen: die Arbeitsfläche behält sonst die Bildlaufposition des vorigen. */
+function scrollToTop(dom: Element) {
+  const reset = () => dom.closest(".document-scroller")?.scrollTo({ top: 0, left: 0 });
+  reset();
+  // noch einmal nach dem Rendern: `focus` rollt erst im nächsten Bild zur (alten) Schreibmarke
+  requestAnimationFrame(() => requestAnimationFrame(reset));
+}
+
 export function useDocumentFiles(context: DocumentFilesContext) {
   const {
     editor,
@@ -112,6 +120,7 @@ export function useDocumentFiles(context: DocumentFilesContext) {
       if (reset) editor.view.dispatch(reset);
       setContentVersion((value) => value + 1);
       editor.commands.focus("start");
+      scrollToTop(editor.view.dom);
       docCode.current = project.code;
       codeBase.current = null;
       setDocState({

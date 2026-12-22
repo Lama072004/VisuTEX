@@ -22,50 +22,57 @@ import {
   AlignRight,
   AlignStartHorizontal,
   AlignStartVertical,
+  AlignVerticalJustifyEnd,
+  AlignVerticalJustifyStart,
   AlignVerticalSpaceAround,
-  ArrowRight,
   ArrowDownToLine,
+  ArrowRight,
   ArrowUpToLine,
   Bold,
   BringToFront,
   ChartColumn,
-  PenTool,
-  Printer,
-  Table2,
-  ChevronDown,
   Circle,
   Copy,
   Diamond,
   Eye,
   EyeOff,
-  Group as GroupIcon,
-  Lock,
-  LockOpen,
-  MoveHorizontal,
-  MoveVertical,
-  Ungroup as UngroupIcon,
   FileText,
   Grid3x3,
+  Group as GroupIcon,
+  House,
   ImagePlus,
   Italic,
+  Layers,
   LayoutTemplate,
   List,
   ListOrdered,
+  Lock,
+  LockOpen,
   Magnet,
   Minus,
+  MoveHorizontal,
+  MoveVertical,
+  Palette,
+  PenTool,
   Play,
   Plus,
+  Presentation,
+  Printer,
   Redo2,
   RotateCw,
   SendToBack,
   Sigma,
   Square,
   SquareDashed,
+  SquarePlus,
+  StepForward,
+  Table2,
   Trash2,
   Triangle,
   Type,
   Underline,
   Undo2,
+  Ungroup as UngroupIcon,
 } from "lucide-react";
 import { api, errorText, isTauri } from "../api";
 import type { PageSize } from "../api";
@@ -73,6 +80,8 @@ import { useDialogs } from "../components/Dialogs";
 import { InlineMath } from "../editor/schema";
 import { InlineMathView } from "../editor/nodeViews";
 import { useT } from "../i18n";
+import { Button, Dropdown, MenuItem, RibbonGroups, RibbonTabs, Row, Stack } from "../components/RibbonParts";
+import type { RibbonGroupSpec, RibbonTabSpec, RibbonTone } from "../components/RibbonParts";
 import { useCtrlWheel } from "../components/useCtrlWheel";
 import { comboFromEvent, resolveBindings } from "../shortcuts/shortcuts";
 import type { ShortcutOverrides } from "../shortcuts/shortcuts";
@@ -237,81 +246,7 @@ function imageSize(src: string): Promise<{ width: number; height: number }> {
   });
 }
 
-// ---------------------------------------------------------------- Bausteine der Symbolleiste
-
-function ToolButton({ label, icon, onClick, active = false, disabled = false, large = false, title }: { label: string; icon: ReactNode; onClick: () => void; active?: boolean; disabled?: boolean; large?: boolean; title?: string }) {
-  return (
-    <button
-      type="button"
-      className={`ribbon-button${large ? " large" : ""}${active ? " active" : ""}`}
-      title={title ?? label}
-      aria-label={label}
-      aria-pressed={active}
-      disabled={disabled}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={onClick}
-    >
-      {icon}
-      {large && <span className="ribbon-button-label">{label}</span>}
-    </button>
-  );
-}
-
-function Group({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <section className="ribbon-group" aria-label={label}>
-      <div className="ribbon-group-content">{children}</div>
-      <div className="ribbon-group-label">{label}</div>
-    </section>
-  );
-}
-
-function Menu({ label, icon, large = false, children }: { label: string; icon: ReactNode; large?: boolean; children: (close: () => void) => ReactNode }) {
-  const [openMenu, setOpenMenu] = useState<{ top: number; left: number } | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!openMenu) return;
-    const close = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) setOpenMenu(null);
-    };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [openMenu]);
-  return (
-    <div className="ribbon-dropdown" ref={ref}>
-      <button
-        type="button"
-        className={`ribbon-button with-caret${large ? " large" : ""}${openMenu ? " active" : ""}`}
-        title={label}
-        aria-label={label}
-        aria-expanded={Boolean(openMenu)}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          setOpenMenu((value) => (value ? null : { top: rect.bottom + 4, left: Math.max(4, Math.min(rect.left, window.innerWidth - 260)) }));
-        }}
-      >
-        {icon}
-        {large && <span className="ribbon-button-label">{label}</span>}
-        <ChevronDown size={12} className="caret" />
-      </button>
-      {openMenu && (
-        <div className="ribbon-popover" role="menu" style={openMenu} onMouseDown={(event) => event.preventDefault()}>
-          {children(() => setOpenMenu(null))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function MenuItem({ label, icon, onClick }: { label: string; icon?: ReactNode; onClick: () => void }) {
-  return (
-    <button type="button" className="menu-item" role="menuitem" onClick={onClick}>
-      {icon}
-      <span>{label}</span>
-    </button>
-  );
-}
+// ---------------------------------------------------------------- Felder der Seitenleiste
 
 function ColorField({ label, value, onChange, allowNone = true, noneLabel }: { label: string; value: string; onChange: (value: string) => void; allowNone?: boolean; noneLabel: string }) {
   return (
@@ -1363,25 +1298,18 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
     if (selection.length) updateElements(selection, { fontSize: value });
   };
 
-  const tabs: Array<{ id: TabId; label: string }> = [
-    { id: "start", label: t("Start") },
-    { id: "insert", label: t("Einfügen") },
-    { id: "design", label: t("Entwurf") },
-    { id: "arrange", label: t("Anordnen") },
-    { id: "present", label: t("Bildschirmpräsentation") },
+  const tabs: Array<RibbonTabSpec<TabId>> = [
+    { id: "start", label: t("Start"), tip: "tab.slides.start", icon: <House size={15} /> },
+    { id: "insert", label: t("Einfügen"), tip: "tab.slides.insert", icon: <SquarePlus size={15} /> },
+    { id: "design", label: t("Entwurf"), tip: "tab.slides.design", icon: <Palette size={15} /> },
+    { id: "arrange", label: t("Anordnen"), tip: "tab.slides.arrange", icon: <Layers size={15} /> },
+    { id: "present", label: t("Bildschirmpräsentation"), tip: "tab.slides.present", icon: <Presentation size={15} /> },
   ];
-
-  const historyGroup = (
-    <Group label={t("Verlauf")}>
-      <div className="ribbon-stack">
-        <ToolButton label={t("Rückgängig")} icon={<Undo2 size={16} />} disabled={history.current.past.length === 0} onClick={undo} />
-        <ToolButton label={t("Wiederholen")} icon={<Redo2 size={16} />} disabled={history.current.future.length === 0} onClick={redo} />
-      </div>
-    </Group>
-  );
+  const groups: RibbonGroupSpec[] = [];
+  const add = (id: string, label: string, icon: ReactNode, content: ReactNode, tone?: RibbonTone) => groups.push({ id, label, icon, content, tone, collapseFirst: id === "history" });
 
   const shapeMenu = (
-    <Menu label={t("Formen")} icon={<Square size={20} />} large>
+    <Dropdown label={t("Formen")} tip="slides.shapes" icon={<Square size={24} />} large>
       {(closeMenu) => (
         <div className="slide-shape-menu">
           {SHAPES.map((entry) => (
@@ -1389,11 +1317,11 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
           ))}
         </div>
       )}
-    </Menu>
+    </Dropdown>
   );
 
   const newSlideMenu = (
-    <Menu label={t("Neue Folie")} icon={<Plus size={20} />} large>
+    <Dropdown label={t("Neue Folie")} tip="slides.newSlide" icon={<Plus size={24} />} large>
       {(closeMenu) => (
         <>
           {deck.layouts.map((layout) => (
@@ -1401,18 +1329,21 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
           ))}
         </>
       )}
-    </Menu>
+    </Dropdown>
   );
 
-  let groups: ReactNode;
   if (tab === "start") {
-    groups = (
-      <>
-        {historyGroup}
-        {!master && (
-        <Group label={t("Folien")}>
+    add("history", t("Verlauf"), <Undo2 size={24} />, (
+      <Stack>
+        <Button label={t("Rückgängig")} tip="edit.undo" icon={<Undo2 size={16} />} disabled={history.current.past.length === 0} onClick={undo} />
+        <Button label={t("Wiederholen")} tip="edit.redo" icon={<Redo2 size={16} />} disabled={history.current.future.length === 0} onClick={redo} />
+      </Stack>
+    ));
+    if (!master) {
+      add("slides", t("Folien"), <LayoutTemplate size={24} />, (
+        <>
           {newSlideMenu}
-          <Menu label={t("Layout")} icon={<LayoutTemplate size={20} />} large>
+          <Dropdown label={t("Layout")} tip="slides.layout" icon={<LayoutTemplate size={24} />} large>
             {(closeMenu) => (
               <>
                 {deck.layouts.map((layout) => (
@@ -1420,200 +1351,204 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
                 ))}
               </>
             )}
-          </Menu>
-          <div className="ribbon-stack">
-            <ToolButton label={t("Folie duplizieren")} icon={<Copy size={16} />} onClick={duplicateSlide} />
-            <ToolButton label={t("Folie löschen")} icon={<Trash2 size={16} />} onClick={() => deleteSlide()} />
-          </div>
-        </Group>
-        )}
-        <Group label={t("Schriftart")}>
-          <div className="ribbon-stack">
-            <div className="ribbon-row">
-              <select
-                className="ribbon-select narrow"
-                value={FONT_SIZES.includes(fontSizeValue) ? String(fontSizeValue) : ""}
-                disabled={!textTargets}
-                aria-label={t("Schriftgröße")}
-                onChange={(event) => setFontSize(Number(event.currentTarget.value))}
-              >
-                {!FONT_SIZES.includes(fontSizeValue) && <option value="">{fontSizeValue}</option>}
-                {FONT_SIZES.map((value) => (
-                  <option key={value} value={value}>{value}</option>
-                ))}
-              </select>
-              <label className="ribbon-color" title={t("Schriftfarbe")}>
-                <span className="slide-color-letter" style={{ borderBottomColor: single?.color || deck.theme.textColor }}>A</span>
-                <input
-                  type="color"
-                  disabled={!textTargets}
-                  aria-label={t("Schriftfarbe")}
-                  onChange={(event) => {
-                    const color = event.currentTarget.value;
-                    if (editingId && textEditor && !textEditor.state.selection.empty) textEditor.chain().focus().setColor(color).run();
-                    else if (selection.length) updateElements(selection, { color });
-                  }}
-                />
-              </label>
-            </div>
-            <div className="ribbon-row">
-              <ToolButton label={t("Fett")} icon={<Bold size={16} />} active={Boolean(editingId && textState?.bold)} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().toggleBold().run())} />
-              <ToolButton label={t("Kursiv")} icon={<Italic size={16} />} active={Boolean(editingId && textState?.italic)} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().toggleItalic().run())} />
-              <ToolButton label={t("Unterstrichen")} icon={<Underline size={16} />} active={Boolean(editingId && textState?.underline)} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().toggleUnderline().run())} />
-              <ToolButton
-                label={t("Formel im Text")}
-                icon={<Sigma size={16} />}
-                disabled={!editingId}
-                onClick={() => textEditor?.chain().focus().insertContent({ type: "inlineMath", attrs: { latex: "x^2" } }).run()}
-              />
-            </div>
-          </div>
-        </Group>
-        <Group label={t("Absatz")}>
-          <div className="ribbon-stack">
-            <div className="ribbon-row">
-              <ToolButton label={t("Linksbündig")} icon={<AlignLeft size={16} />} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().setTextAlign("left").run())} />
-              <ToolButton label={t("Zentriert")} icon={<AlignCenter size={16} />} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().setTextAlign("center").run())} />
-              <ToolButton label={t("Rechtsbündig")} icon={<AlignRight size={16} />} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().setTextAlign("right").run())} />
-            </div>
-            <div className="ribbon-row">
-              <ToolButton label={t("Aufzählung")} icon={<List size={16} />} active={Boolean(editingId && textState?.bullet)} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().toggleBulletList().run())} />
-              <ToolButton label={t("Nummerierung")} icon={<ListOrdered size={16} />} active={Boolean(editingId && textState?.ordered)} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().toggleOrderedList().run())} />
-              <ToolButton label={t("Oben")} icon={<ArrowUpToLine size={16} />} disabled={!single} onClick={() => single && updateElements([single.id], { verticalAlign: "top" })} />
-              <ToolButton label={t("Unten")} icon={<ArrowDownToLine size={16} />} disabled={!single} onClick={() => single && updateElements([single.id], { verticalAlign: "bottom" })} />
-            </div>
-          </div>
-        </Group>
-        <Group label={t("Zeichnen")}>
-          <ToolButton large label={t("Textfeld")} icon={<Type size={20} />} active={tool?.kind === "text"} onClick={() => setTool(tool?.kind === "text" ? null : { kind: "text" })} />
-          {shapeMenu}
-        </Group>
+          </Dropdown>
+          <Stack>
+            <Button label={t("Folie duplizieren")} tip="slides.duplicateSlide" icon={<Copy size={16} />} onClick={duplicateSlide} />
+            <Button label={t("Folie löschen")} tip="slides.deleteSlide" icon={<Trash2 size={16} />} onClick={() => deleteSlide()} />
+          </Stack>
+        </>
+      ), "blue");
+    }
+    add("font", t("Schriftart"), <Type size={24} />, (
+      <Stack>
+        <Row>
+          <select
+            className="ribbon-select narrow"
+            data-tip="format.fontSize"
+            value={FONT_SIZES.includes(fontSizeValue) ? String(fontSizeValue) : ""}
+            disabled={!textTargets}
+            aria-label={t("Schriftgröße")}
+            onChange={(event) => setFontSize(Number(event.currentTarget.value))}
+          >
+            {!FONT_SIZES.includes(fontSizeValue) && <option value="">{fontSizeValue}</option>}
+            {FONT_SIZES.map((value) => (
+              <option key={value} value={value}>{value}</option>
+            ))}
+          </select>
+          <label className="ribbon-color" data-tip="format.color" data-tip-title={t("Schriftfarbe")}>
+            <span className="slide-color-letter" style={{ borderBottomColor: single?.color || deck.theme.textColor }}>A</span>
+            <input
+              type="color"
+              disabled={!textTargets}
+              aria-label={t("Schriftfarbe")}
+              onChange={(event) => {
+                const color = event.currentTarget.value;
+                if (editingId && textEditor && !textEditor.state.selection.empty) textEditor.chain().focus().setColor(color).run();
+                else if (selection.length) updateElements(selection, { color });
+              }}
+            />
+          </label>
+        </Row>
+        <Row>
+          <Button label={t("Fett")} tip="format.bold" iconOnly icon={<Bold size={16} />} active={Boolean(editingId && textState?.bold)} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().toggleBold().run())} />
+          <Button label={t("Kursiv")} tip="format.italic" iconOnly icon={<Italic size={16} />} active={Boolean(editingId && textState?.italic)} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().toggleItalic().run())} />
+          <Button label={t("Unterstrichen")} tip="format.underline" iconOnly icon={<Underline size={16} />} active={Boolean(editingId && textState?.underline)} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().toggleUnderline().run())} />
+          <Button
+            label={t("Formel im Text")}
+            tip="slides.inlineMath"
+            iconOnly
+            icon={<Sigma size={16} />}
+            disabled={!editingId}
+            onClick={() => textEditor?.chain().focus().insertContent({ type: "inlineMath", attrs: { latex: "x^2" } }).run()}
+          />
+        </Row>
+      </Stack>
+    ));
+    add("paragraph", t("Absatz"), <AlignLeft size={24} />, (
+      <Stack>
+        <Row>
+          <Button label={t("Linksbündig")} tip="paragraph.alignLeft" iconOnly icon={<AlignLeft size={16} />} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().setTextAlign("left").run())} />
+          <Button label={t("Zentriert")} tip="paragraph.alignCenter" iconOnly icon={<AlignCenter size={16} />} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().setTextAlign("center").run())} />
+          <Button label={t("Rechtsbündig")} tip="paragraph.alignRight" iconOnly icon={<AlignRight size={16} />} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().setTextAlign("right").run())} />
+        </Row>
+        <Row>
+          <Button label={t("Aufzählung")} tip="paragraph.bulletList" iconOnly icon={<List size={16} />} active={Boolean(editingId && textState?.bullet)} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().toggleBulletList().run())} />
+          <Button label={t("Nummerierung")} tip="paragraph.orderedList" iconOnly icon={<ListOrdered size={16} />} active={Boolean(editingId && textState?.ordered)} disabled={!textTargets} onClick={() => formatText((editor) => editor.chain().focus().toggleOrderedList().run())} />
+          <Button label={t("Oben")} tip="slides.textTop" iconOnly icon={<AlignVerticalJustifyStart size={16} />} disabled={!single} onClick={() => single && updateElements([single.id], { verticalAlign: "top" })} />
+          <Button label={t("Unten")} tip="slides.textBottom" iconOnly icon={<AlignVerticalJustifyEnd size={16} />} disabled={!single} onClick={() => single && updateElements([single.id], { verticalAlign: "bottom" })} />
+        </Row>
+      </Stack>
+    ));
+    add("draw", t("Zeichnen"), <Square size={24} />, (
+      <>
+        <Button large label={t("Textfeld")} tip="slides.textBox" icon={<Type size={24} />} active={tool?.kind === "text"} onClick={() => setTool(tool?.kind === "text" ? null : { kind: "text" })} />
+        {shapeMenu}
       </>
-    );
+    ), "orange");
   } else if (tab === "insert") {
-    groups = (
+    if (!master) {
+      add("slides", t("Folien"), <LayoutTemplate size={24} />, newSlideMenu, "blue");
+    }
+    add("text", t("Text"), <Type size={24} />, (
       <>
-        {!master && <Group label={t("Folien")}>{newSlideMenu}</Group>}
-        <Group label={t("Text")}>
-          <ToolButton large label={t("Textfeld")} icon={<Type size={20} />} active={tool?.kind === "text"} onClick={() => setTool(tool?.kind === "text" ? null : { kind: "text" })} />
-          <ToolButton large label={t("Formel")} icon={<Sigma size={20} />} onClick={insertFormula} />
-        </Group>
-        <Group label={t("Illustrationen")}>
-          <ToolButton large label={t("Bild")} icon={<ImagePlus size={20} />} onClick={() => void insertImage()} />
-          {shapeMenu}
-          <ToolButton large label={t("Tabelle")} icon={<Table2 size={20} />} onClick={objects.insertTable} />
-          <ToolButton large label={t("Diagramm")} icon={<ChartColumn size={20} />} onClick={objects.insertChart} />
-          <ToolButton large label={t("Skizze")} icon={<PenTool size={20} />} onClick={objects.insertSketch} />
-        </Group>
+        <Button large label={t("Textfeld")} tip="slides.textBox" icon={<Type size={24} />} active={tool?.kind === "text"} onClick={() => setTool(tool?.kind === "text" ? null : { kind: "text" })} />
+        <Button large label={t("Formel")} tip="slides.formula" icon={<Sigma size={24} />} onClick={insertFormula} />
       </>
-    );
+    ), "teal");
+    add("illustrations", t("Illustrationen"), <ImagePlus size={24} />, (
+      <>
+        <Button large label={t("Bild")} tip="slides.image" icon={<ImagePlus size={24} />} onClick={() => void insertImage()} />
+        {shapeMenu}
+        <Button large label={t("Tabelle")} tip="slides.table" icon={<Table2 size={24} />} onClick={objects.insertTable} />
+        <Button large label={t("Diagramm")} tip="slides.chart" icon={<ChartColumn size={24} />} onClick={objects.insertChart} />
+        <Button large label={t("Skizze")} tip="slides.sketch" icon={<PenTool size={24} />} onClick={objects.insertSketch} />
+      </>
+    ), "orange");
   } else if (tab === "design") {
-    groups = (
+    add("master", t("Master"), <LayoutTemplate size={24} />, (
+      <Button large label={t("Folienmaster")} tip="slides.master" icon={<LayoutTemplate size={24} />} active={master} onClick={master ? closeMaster : openMaster} />
+    ), "violet");
+    add("aspect", t("Foliengröße"), <Presentation size={24} />, (
       <>
-        <Group label={t("Master")}>
-          <ToolButton large label={t("Folienmaster")} icon={<LayoutTemplate size={20} />} active={master} onClick={master ? closeMaster : openMaster} />
-        </Group>
-        <Group label={t("Foliengröße")}>
-          <ToolButton large label="16:9" icon={<span className="slide-aspect wide" />} active={deck.aspect === "16:9"} onClick={() => setAspect("16:9")} />
-          <ToolButton large label="4:3" icon={<span className="slide-aspect" />} active={deck.aspect === "4:3"} onClick={() => setAspect("4:3")} />
-        </Group>
-        <Group label={t("Design")}>
-          <div className="slide-theme-fields">
-            <ColorField label={t("Hintergrund")} value={deck.theme.background} allowNone={false} noneLabel="" onChange={(background) => commit({ ...deck, theme: { ...deck.theme, background } })} />
-            <ColorField label={t("Text")} value={deck.theme.textColor} allowNone={false} noneLabel="" onChange={(textColor) => commit({ ...deck, theme: { ...deck.theme, textColor } })} />
-            <ColorField label={t("Akzent")} value={deck.theme.accent} allowNone={false} noneLabel="" onChange={(accent) => commit({ ...deck, theme: { ...deck.theme, accent } })} />
-            <label className="slide-field">
-              <span>{t("Schrift")}</span>
-              <select value={deck.theme.font} onChange={(event) => commit({ ...deck, theme: { ...deck.theme, font: event.currentTarget.value as "sans" | "serif" } })}>
-                <option value="sans">{t("Serifenlos")}</option>
-                <option value="serif">{t("Mit Serifen")}</option>
-              </select>
-            </label>
-          </div>
-        </Group>
-        {!master && (
-          <Group label={t("Diese Folie")}>
-            <div className="slide-theme-fields">
-              <ColorField label={t("Folienhintergrund")} value={slide.background} noneLabel={t("Design")} onChange={(background) => updateSlide((item) => ({ ...item, background }))} />
-            </div>
-          </Group>
-        )}
+        <Button large label="16:9" tip="slides.aspectWide" icon={<span className="slide-aspect wide" />} active={deck.aspect === "16:9"} onClick={() => setAspect("16:9")} />
+        <Button large label="4:3" tip="slides.aspectStandard" icon={<span className="slide-aspect" />} active={deck.aspect === "4:3"} onClick={() => setAspect("4:3")} />
       </>
-    );
+    ), "blue");
+    add("theme", t("Design"), <Palette size={24} />, (
+      <div className="slide-theme-fields">
+        <ColorField label={t("Hintergrund")} value={deck.theme.background} allowNone={false} noneLabel="" onChange={(background) => commit({ ...deck, theme: { ...deck.theme, background } })} />
+        <ColorField label={t("Text")} value={deck.theme.textColor} allowNone={false} noneLabel="" onChange={(textColor) => commit({ ...deck, theme: { ...deck.theme, textColor } })} />
+        <ColorField label={t("Akzent")} value={deck.theme.accent} allowNone={false} noneLabel="" onChange={(accent) => commit({ ...deck, theme: { ...deck.theme, accent } })} />
+        <label className="slide-field">
+          <span>{t("Schrift")}</span>
+          <select value={deck.theme.font} onChange={(event) => commit({ ...deck, theme: { ...deck.theme, font: event.currentTarget.value as "sans" | "serif" } })}>
+            <option value="sans">{t("Serifenlos")}</option>
+            <option value="serif">{t("Mit Serifen")}</option>
+          </select>
+        </label>
+      </div>
+    ));
+    if (!master) {
+      add("background", t("Diese Folie"), <Palette size={24} />, (
+        <div className="slide-theme-fields">
+          <ColorField label={t("Folienhintergrund")} value={slide.background} noneLabel={t("Design")} onChange={(background) => updateSlide((item) => ({ ...item, background }))} />
+        </div>
+      ));
+    }
   } else if (tab === "arrange") {
-    groups = (
+    add("order", t("Anordnen"), <Layers size={24} />, (
       <>
-        <Group label={t("Anordnen")}>
-          <div className="ribbon-stack">
-            <div className="ribbon-row">
-              <ToolButton label={t("In den Vordergrund")} icon={<BringToFront size={16} />} disabled={!selection.length} onClick={() => reorder("front")} />
-              <ToolButton label={t("Eine Ebene nach vorne")} icon={<ArrowUpToLine size={16} />} disabled={!selection.length} onClick={() => reorder("forward")} />
-            </div>
-            <div className="ribbon-row">
-              <ToolButton label={t("In den Hintergrund")} icon={<SendToBack size={16} />} disabled={!selection.length} onClick={() => reorder("back")} />
-              <ToolButton label={t("Eine Ebene nach hinten")} icon={<ArrowDownToLine size={16} />} disabled={!selection.length} onClick={() => reorder("backward")} />
-            </div>
-          </div>
-        </Group>
-        <Group label={t("Ausrichten")}>
-          <div className="ribbon-stack">
-            <div className="ribbon-row">
-              <ToolButton label={t("Links ausrichten")} icon={<AlignStartVertical size={16} />} disabled={!selection.length} onClick={() => align("left")} />
-              <ToolButton label={t("Horizontal zentrieren")} icon={<AlignCenterVertical size={16} />} disabled={!selection.length} onClick={() => align("center")} />
-              <ToolButton label={t("Rechts ausrichten")} icon={<AlignEndVertical size={16} />} disabled={!selection.length} onClick={() => align("right")} />
-              <ToolButton label={t("Horizontal verteilen")} icon={<AlignHorizontalSpaceAround size={16} />} disabled={selection.length < 3} onClick={() => distribute("horizontal")} />
-            </div>
-            <div className="ribbon-row">
-              <ToolButton label={t("Oben ausrichten")} icon={<AlignStartHorizontal size={16} />} disabled={!selection.length} onClick={() => align("top")} />
-              <ToolButton label={t("Vertikal zentrieren")} icon={<AlignCenterHorizontal size={16} />} disabled={!selection.length} onClick={() => align("middle")} />
-              <ToolButton label={t("Unten ausrichten")} icon={<AlignEndHorizontal size={16} />} disabled={!selection.length} onClick={() => align("bottom")} />
-              <ToolButton label={t("Vertikal verteilen")} icon={<AlignVerticalSpaceAround size={16} />} disabled={selection.length < 3} onClick={() => distribute("vertical")} />
-            </div>
-          </div>
-        </Group>
-        <Group label={t("Gruppe")}>
-          <div className="ribbon-stack">
-            <div className="ribbon-row">
-              <ToolButton label={t("Gruppieren")} icon={<GroupIcon size={16} />} disabled={selection.length < 2} onClick={group} />
-              <ToolButton label={t("Gruppierung aufheben")} icon={<UngroupIcon size={16} />} disabled={!selectedElements.some((element) => element.group)} onClick={ungroup} />
-              <ToolButton label={allLocked ? t("Sperre aufheben") : t("Position sperren")} icon={allLocked ? <LockOpen size={16} /> : <Lock size={16} />} active={allLocked} disabled={!selection.length} onClick={toggleLock} />
-            </div>
-            <div className="ribbon-row">
-              <ToolButton label={t("Gleiche Breite (wie zuerst gewählt)")} icon={<MoveHorizontal size={16} />} disabled={selection.length < 2} onClick={() => sameSize("w")} />
-              <ToolButton label={t("Gleiche Höhe (wie zuerst gewählt)")} icon={<MoveVertical size={16} />} disabled={selection.length < 2} onClick={() => sameSize("h")} />
-            </div>
-          </div>
-        </Group>
-        <Group label={t("Raster")}>
-          <ToolButton large label={t("Raster")} icon={<Grid3x3 size={20} />} active={deck.grid.show} onClick={() => commit({ ...deck, grid: { ...deck.grid, show: !deck.grid.show } }, false)} />
-          <ToolButton large label={t("Am Raster ausrichten")} icon={<Magnet size={20} />} active={deck.grid.snap} onClick={() => commit({ ...deck, grid: { ...deck.grid, snap: !deck.grid.snap } }, false)} />
-          <div className="ribbon-stack">
-            <label className="slide-field compact">
-              <span>{t("Rasterweite")}</span>
-              <select value={String(deck.grid.size)} onChange={(event) => commit({ ...deck, grid: { ...deck.grid, size: Number(event.currentTarget.value) } }, false)}>
-                {GRID_SIZES.map((value) => (
-                  <option key={value} value={value}>{String(value).replace(".", ",")} mm</option>
-                ))}
-              </select>
-            </label>
-            <label className="checkbox compact">
-              <input type="checkbox" checked={deck.grid.guides} onChange={(event) => commit({ ...deck, grid: { ...deck.grid, guides: event.currentTarget.checked } }, false)} />
-              {t("Intelligente Hilfslinien")}
-            </label>
-          </div>
-        </Group>
+        <Stack>
+          <Button label={t("In den Vordergrund")} tip="slides.bringToFront" icon={<BringToFront size={16} />} disabled={!selection.length} onClick={() => reorder("front")} />
+          <Button label={t("In den Hintergrund")} tip="slides.sendToBack" icon={<SendToBack size={16} />} disabled={!selection.length} onClick={() => reorder("back")} />
+        </Stack>
+        <Stack>
+          <Button label={t("Eine Ebene nach vorne")} tip="slides.bringForward" icon={<ArrowUpToLine size={16} />} disabled={!selection.length} onClick={() => reorder("forward")} />
+          <Button label={t("Eine Ebene nach hinten")} tip="slides.sendBackward" icon={<ArrowDownToLine size={16} />} disabled={!selection.length} onClick={() => reorder("backward")} />
+        </Stack>
       </>
-    );
+    ), "blue");
+    add("align", t("Ausrichten"), <AlignCenterVertical size={24} />, (
+      <>
+        <Stack>
+          <Button label={t("Links ausrichten")} tip="slides.alignLeft" icon={<AlignStartVertical size={16} />} disabled={!selection.length} onClick={() => align("left")} />
+          <Button label={t("Horizontal zentrieren")} tip="slides.alignCenter" icon={<AlignCenterVertical size={16} />} disabled={!selection.length} onClick={() => align("center")} />
+          <Button label={t("Rechts ausrichten")} tip="slides.alignRight" icon={<AlignEndVertical size={16} />} disabled={!selection.length} onClick={() => align("right")} />
+        </Stack>
+        <Stack>
+          <Button label={t("Oben ausrichten")} tip="slides.alignTop" icon={<AlignStartHorizontal size={16} />} disabled={!selection.length} onClick={() => align("top")} />
+          <Button label={t("Vertikal zentrieren")} tip="slides.alignMiddle" icon={<AlignCenterHorizontal size={16} />} disabled={!selection.length} onClick={() => align("middle")} />
+          <Button label={t("Unten ausrichten")} tip="slides.alignBottom" icon={<AlignEndHorizontal size={16} />} disabled={!selection.length} onClick={() => align("bottom")} />
+        </Stack>
+        <Stack>
+          <Button label={t("Horizontal verteilen")} tip="slides.distributeHorizontal" icon={<AlignHorizontalSpaceAround size={16} />} disabled={selection.length < 3} onClick={() => distribute("horizontal")} />
+          <Button label={t("Vertikal verteilen")} tip="slides.distributeVertical" icon={<AlignVerticalSpaceAround size={16} />} disabled={selection.length < 3} onClick={() => distribute("vertical")} />
+        </Stack>
+      </>
+    ), "teal");
+    add("group", t("Gruppe"), <GroupIcon size={24} />, (
+      <>
+        <Stack>
+          <Button label={t("Gruppieren")} tip="slides.group" icon={<GroupIcon size={16} />} disabled={selection.length < 2} onClick={group} />
+          <Button label={t("Gruppierung aufheben")} tip="slides.ungroup" icon={<UngroupIcon size={16} />} disabled={!selectedElements.some((element) => element.group)} onClick={ungroup} />
+          <Button label={allLocked ? t("Sperre aufheben") : t("Position sperren")} tip="slides.lock" icon={allLocked ? <LockOpen size={16} /> : <Lock size={16} />} active={allLocked} disabled={!selection.length} onClick={toggleLock} />
+        </Stack>
+        <Stack>
+          <Button label={t("Gleiche Breite (wie zuerst gewählt)")} name={t("Gleiche Breite")} tip="slides.sameWidth" icon={<MoveHorizontal size={16} />} disabled={selection.length < 2} onClick={() => sameSize("w")} />
+          <Button label={t("Gleiche Höhe (wie zuerst gewählt)")} name={t("Gleiche Höhe")} tip="slides.sameHeight" icon={<MoveVertical size={16} />} disabled={selection.length < 2} onClick={() => sameSize("h")} />
+        </Stack>
+      </>
+    ), "violet");
+    add("grid", t("Raster"), <Grid3x3 size={24} />, (
+      <>
+        <Button large label={t("Raster")} tip="slides.grid" icon={<Grid3x3 size={24} />} active={deck.grid.show} onClick={() => commit({ ...deck, grid: { ...deck.grid, show: !deck.grid.show } }, false)} />
+        <Button large label={t("Am Raster ausrichten")} tip="slides.snap" icon={<Magnet size={24} />} active={deck.grid.snap} onClick={() => commit({ ...deck, grid: { ...deck.grid, snap: !deck.grid.snap } }, false)} />
+        <Stack>
+          <label className="slide-field compact">
+            <span>{t("Rasterweite")}</span>
+            <select value={String(deck.grid.size)} onChange={(event) => commit({ ...deck, grid: { ...deck.grid, size: Number(event.currentTarget.value) } }, false)}>
+              {GRID_SIZES.map((value) => (
+                <option key={value} value={value}>{String(value).replace(".", ",")} mm</option>
+              ))}
+            </select>
+          </label>
+          <label className="checkbox compact">
+            <input type="checkbox" checked={deck.grid.guides} onChange={(event) => commit({ ...deck, grid: { ...deck.grid, guides: event.currentTarget.checked } }, false)} />
+            {t("Intelligente Hilfslinien")}
+          </label>
+        </Stack>
+      </>
+    ), "green");
   } else {
-    groups = (
-      <Group label={t("Bildschirmpräsentation")}>
-        <ToolButton large label={t("Handzettel (PDF)")} icon={<Printer size={20} />} disabled={master || busy} onClick={() => void exportHandout()} />
-        <ToolButton large label={t("Von Beginn an")} icon={<Play size={20} />} disabled={master} onClick={() => setPresenting(0)} />
-        <ToolButton large label={t("Ab aktueller Folie")} icon={<Play size={20} />} disabled={master} onClick={() => setPresenting(index)} />
-        <ToolButton large label={t("Als PDF vorführen")} icon={<FileText size={20} />} disabled={master || busy} title={t("Die Folien mit LaTeX setzen und das Ergebnis im Vollbild zeigen")} onClick={() => void presentPdf()} />
-        <ToolButton large disabled={master} label={slide.hidden ? t("Folie einblenden") : t("Folie ausblenden")} icon={slide.hidden ? <Eye size={20} /> : <EyeOff size={20} />} onClick={() => updateSlide((item) => ({ ...item, hidden: !item.hidden }))} />
-      </Group>
-    );
+    add("present", t("Bildschirmpräsentation"), <Presentation size={24} />, (
+      <>
+        <Button large label={t("Von Beginn an")} tip="slides.present" icon={<Play size={24} />} disabled={master} onClick={() => setPresenting(0)} />
+        <Button large label={t("Ab aktueller Folie")} tip="slides.presentCurrent" icon={<StepForward size={24} />} disabled={master} onClick={() => setPresenting(index)} />
+        <Button large label={t("Als PDF vorführen")} tip="slides.presentPdf" icon={<FileText size={24} />} disabled={master || busy} onClick={() => void presentPdf()} />
+        <Button large label={t("Handzettel (PDF)")} tip="slides.handout" icon={<Printer size={24} />} disabled={master || busy} onClick={() => void exportHandout()} />
+        <Button large disabled={master} label={slide.hidden ? t("Folie einblenden") : t("Folie ausblenden")} tip="slides.hide" icon={slide.hidden ? <Eye size={24} /> : <EyeOff size={24} />} onClick={() => updateSlide((item) => ({ ...item, hidden: !item.hidden }))} />
+      </>
+    ), "orange");
   }
 
   // ------------------------------------------------------------ Seitenleiste „Format“
@@ -1768,25 +1703,16 @@ export default function SlideEditor({ session, onSessionChange, onClose, onFileM
         <strong>{t("Folien")}</strong>
         <span className="slide-editor-file">{fileName}{session.dirty ? " •" : ""}</span>
         <span className="spacer" />
-        <button type="button" className="primary small" disabled={master} onClick={() => setPresenting(index)}>
+        <button type="button" className="primary small" data-tip="slides.presentCurrent" disabled={master} onClick={() => setPresenting(index)}>
           <Play size={14} /> {t("Präsentieren")}
         </button>
-        <button type="button" className="slide-back" onClick={() => void close()} title={t("Folien-Editor schließen – die Präsentation bleibt geöffnet")}>
+        <button type="button" className="slide-back" data-tip="slides.close" onClick={() => void close()}>
           <FileText size={15} /> {t("Zum Dokument")}
         </button>
       </header>
       <div className="ribbon slide-ribbon">
-        <nav className="ribbon-tabs slide-tabs" role="tablist">
-          <button type="button" className="ribbon-tab file-tab" onClick={onFileMenu}>
-            {t("Datei")}
-          </button>
-          {tabs.map((entry) => (
-            <button key={entry.id} type="button" role="tab" aria-selected={tab === entry.id} className={`ribbon-tab${tab === entry.id ? " active" : ""}`} onClick={() => setTab(entry.id)}>
-              {entry.label}
-            </button>
-          ))}
-        </nav>
-        <div className="ribbon-content">{groups}</div>
+        <RibbonTabs className="slide-tabs" file={{ icon: <FileText size={15} />, onClick: onFileMenu }} tabs={tabs} active={tab} onSelect={setTab} />
+        <RibbonGroups groups={groups} />
       </div>
 
       {master && (

@@ -5,7 +5,8 @@
 ```bash
 node scripts/test/run-all.mjs --fenster                 # alles: Tests, App bauen, Fensterprüfung
 npm run build && (cd src-tauri && cargo build --features tauri/custom-protocol)   # nur die App bauen
-node scripts/test/e2e-linux.mjs                         # nur die Fensterprüfung
+node scripts/test/e2e-parallel.mjs                      # nur die Fensterprüfung, vier Fenster gleichzeitig
+node scripts/test/e2e-linux.mjs                         # dasselbe nacheinander in einem Fenster
 node scripts/test/e2e-linux.mjs --nur "Tabelle|Glossar"  # nur passende Schritte (Teil des Namens, mit | getrennt)
 ```
 
@@ -20,6 +21,8 @@ Aufbau (`scripts/test/`):
 | `e2e-linux.mjs` | Treiber: startet App und WebDriver, führt die Schritte aus, Zeitgrenze je Schritt, Bericht |
 | `e2e-bedienung.mjs` | **Echte Bedienung** über WebDriver-Aktionen: `ui.click` (Maus), `ui.type`/`ui.key` (Tastatur), `ui.fill` (Formularfelder), `ui.ok`, `ui.compile` (Setzen wie mit F5, liefert Fehler und PDF-Text), `ui.reset` |
 | `e2e-schritte.mjs` | Grundschritte (Rust-Befehle in der echten Oberfläche: Export, Serienbrief, Folien, Daten …) |
+| `e2e-parallel.mjs` | teilt die Schritte auf mehrere Fenster auf (`E2E_TEIL=2/4`: eigenes Profil, eigener Port); Auffälliges läuft danach noch einmal allein, nur was auch allein scheitert, zählt als Fehler |
+| `e2e-mcp.mjs` | Add-on „MCP-Dienst“ an der echten App: installieren, einschalten, alle 16 Werkzeuge über die stdio-Brücke, Freigaben, Grenzen, Trennen (nur mit `E2E_MCP`, siehe unten) |
 | `e2e-szenarien.mjs` | **Nutzerszenarien**: jedes bedient die Oberfläche wie eine Person und prüft Dokument, LaTeX und PDF-Text |
 
 Szenarien (Stand 2026-12-18, 61 Szenarien + 14 Grundschritte): Schreiben/Rückgängig, Format, Überschriften, Listen, Ausrichtung, Tabelle
@@ -33,6 +36,18 @@ Leistung (großes Dokument), Barrierefreiheit (Namen, Dialoge, Kontrast, Fokus),
 Hilfen beim Entwickeln: `E2E_ABLAUF=1` (jede Bedienung mit Zeit), `E2E_LIMIT=<s>` (Zeitgrenze je Schritt),
 `E2E_STACK=1`, `E2E_BREITE=<px>` (Fensterbreite, Standard 1700). **Nicht testbar** (native Dialoge): Datei-/Ordnerauswahl,
 Drag & Drop, Zwischenablage mit Bildern – dafür gibt es Backend-Tests.
+
+**MCP-Dienst prüfen** (Paket bauen, dann in der echten App benutzen):
+
+```bash
+node scripts/build-addon-mcp.mjs --aus artifacts/visutex-mcp.vtxaddon
+E2E_MCP=artifacts/visutex-mcp.vtxaddon node scripts/test/e2e-linux.mjs --nur "MCP:"
+```
+
+Während der Prüfung in anderen Programmen keinen Text markieren: Linux hat nur eine gemeinsame Maus-Markierung, und
+WebKitGTK hebt die Markierung im Testfenster auf, sobald ein anderes Programm markiert (Szenarien mit Strg+A scheitern).
+Die Fensterprüfung schaltet die Update-Suche im Testprofil aus; sonst legt sich „Update verfügbar“ über das Fenster und
+fängt Klicks ab, sobald es ein neueres Release gibt.
 
 ## Voraussetzungen
 

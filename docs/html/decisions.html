@@ -71,6 +71,11 @@ code{font-size:13px}dt{font-weight:600;margin-top:6px}dd{margin:0}
   <time datetime="2026-12-18T16:14:12+01:00">2026-12-18 16:14:12+01:00</time>
   <dl><dt>Kontext</dt><dd>Fremde Decks nutzen Themen, Spalten, Überlagerungen; eine Abbildung auf freie Elemente verlöre Inhalt.</dd><dt>Entscheidung</dt><dd>Jede Folie bleibt der wörtliche Rahmen-Code (Slide.frame), Präambel und Zwischentext bleiben wörtlich (SlideDeck.beamer, Slide.before). Ohne Änderung bytegleiche Ausgabe.</dd><dt>Konsequenz</dt><dd>Kein visuelles Platzieren in solchen Decks; Bearbeitung als LaTeX. Themen kommen aus dem Bundle (nur default) oder online.</dd></dl>
 </article>
+<article id="D-011" class="entry decisions" data-type="decisions" data-status="aktiv" data-time="2026-12-22T10:08:43+01:00" data-refs="">
+  <h3>D-011 · Menüband: Namen immer sichtbar, Gruppen klappen ein</h3>
+  <time datetime="2026-12-22T10:08:43+01:00">2026-12-22 10:08:43+01:00</time>
+  <dl><dt>Kontext</dt><dd>Wunsch: Symbole mit Namen, Kurzbeschreibung beim Überfahren. Bei 1400 px passt nicht alles.</dd><dt>Optionen</dt><dd>A: in schmalen Fenstern nur Symbole. B: ganze Gruppen von rechts zu einem benannten Knopf einklappen.</dd><dt>Entscheidung</dt><dd>B (<code>ribbonFit.ts</code>); „Weitere“ nur im Notfall. Fett, Ausrichtung, Listen usw. bleiben ohne Namen, mit Kurzbeschreibung.</dd><dt>Konsequenz</dt><dd>Neuer Befehl braucht einen Eintrag in <code>commandHints.ts</code>; <code>tests/ribbon.test.mjs</code> fordert ihn.</dd></dl>
+</article>
 <!-- ENTRIES-END -->
 </main>
 <script>const f=document.getElementById('filter');if(f)f.addEventListener('input',()=>{const q=f.value.toLowerCase();for(const e of document.querySelectorAll('.entry'))e.hidden=!e.textContent.toLowerCase().includes(q);});</script>

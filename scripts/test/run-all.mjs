@@ -41,17 +41,18 @@ if (process.argv.includes("--fenster")) {
     // darum immer neu bauen.
     steps.push({ name: "Oberfläche bauen", command: npm, args: ["run", "build"], cwd: root });
     steps.push({ name: "App bauen (Fenster)", command: "cargo", args: ["build", "--features", "tauri/custom-protocol"], cwd: rust });
-    steps.push({ name: "Fensterprüfung", command: process.execPath, args: ["scripts/test/e2e-linux.mjs"], cwd: root });
+    steps.push({ name: "Fensterprüfung", command: process.execPath, args: ["scripts/test/e2e-parallel.mjs"], cwd: root });
   }
 }
 if (process.argv.includes("--lint")) steps.push({ name: "Clippy", command: "cargo", args: ["clippy", "--all-targets"], cwd: rust });
 
 const report = [`Prüflauf ${new Date().toISOString()} · ${process.platform} · node ${process.version}`];
 let failed = 0;
+// Shell nur für npm.cmd: ein Programmpfad mit Leerzeichen („C:\Program Files\nodejs“) zerfiele darin
 for (const step of steps) {
   const started = Date.now();
   process.stdout.write(`${step.name} … `);
-  const result = spawnSync(step.command, step.args, { cwd: step.cwd, env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, shell: windows });
+  const result = spawnSync(step.command, step.args, { cwd: step.cwd, env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, shell: windows && step.command === npm });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   const ok = result.status === 0;
   if (!ok) failed += 1;

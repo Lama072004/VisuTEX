@@ -265,7 +265,7 @@ try {
        e.commands.setNodeSelection(pos); e.commands.scrollIntoView(); return true;`,
     );
     await sleep(1500);
-    await run(`const b = document.querySelector("button[title='Bruch']"); b?.click(); return Boolean(b);`);
+    await run(`const b = document.querySelector("button[aria-label='Bruch']"); b?.click(); return Boolean(b);`);
     await shot("formel-editor");
     await escape();
     await run(`v.editor.commands.setTextSelection(1); return true;`);

@@ -2,3 +2,12 @@
 # (unter Windows würde Git sie sonst mit CRLF auschecken).
 tests/fixtures/** text eol=lf
 src-tauri/tests/fixtures/** text eol=lf
+# … aber keine Bilder: „text“ ersetzt darin CRLF durch LF und beschädigt sie (der PNG-Kopf enthält CRLF).
+tests/fixtures/**/*.png -text
+tests/fixtures/**/*.jpg -text
+tests/fixtures/**/*.pdf -text
+tests/fixtures/**/*.emf -text
+src-tauri/tests/fixtures/**/*.png -text
+src-tauri/tests/fixtures/**/*.jpg -text
+src-tauri/tests/fixtures/**/*.pdf -text
+src-tauri/tests/fixtures/**/*.emf -text

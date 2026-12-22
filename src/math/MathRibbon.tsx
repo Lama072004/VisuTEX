@@ -4,10 +4,11 @@
  * ausklappbare Galerien mit gerenderten Vorschauen. Einfügen über `mathBridge` in das
  * gerade bearbeitete Formelfeld.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useMemo, useState } from "react";
 import katex from "katex";
-import { ChevronDown, Code2, PenLine, Radical, Sigma, Type } from "lucide-react";
+import { Code2, Omega, PenLine, Radical, Sigma, Type } from "lucide-react";
+import { Button, Dropdown, Stack } from "../components/RibbonParts";
+import type { RibbonGroupSpec } from "../components/RibbonParts";
 import { useT } from "../i18n";
 import { useMathTarget } from "./mathBridge";
 import { COMMON_FORMULAS, STRUCTURES, SYMBOL_CATEGORIES, previewLatex } from "./mathCatalog";
@@ -30,56 +31,10 @@ function Tex({ latex, display = false }: { latex: string; display?: boolean }) {
   return <span className="math-tex" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-/** Ausklappbereich unter einer Schaltfläche (fest positioniert, Fokus bleibt im Formelfeld). */
-function Popover({ label, icon, large = false, wide = false, children }: { label: string; icon: ReactNode; large?: boolean; wide?: boolean; children: (close: () => void) => ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState({ top: 0, left: 0 });
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => !ref.current?.contains(event.target as Node) && setOpen(false);
-    const escape = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", close);
-    window.addEventListener("keydown", escape);
-    window.addEventListener("resize", () => setOpen(false), { once: true });
-    return () => {
-      document.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", escape);
-    };
-  }, [open]);
-  return (
-    <div className="ribbon-dropdown" ref={ref}>
-      <button
-        type="button"
-        className={`ribbon-button with-caret math-structure-button${large ? " large" : ""}${open ? " active" : ""}`}
-        title={label}
-        aria-label={label}
-        aria-expanded={open}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          const width = wide ? 560 : 420;
-          setPosition({ top: rect.bottom + 4, left: Math.max(4, Math.min(rect.left, window.innerWidth - width - 8)) });
-          setOpen((value) => !value);
-        }}
-      >
-        {icon}
-        {large && <span className="ribbon-button-label">{label}</span>}
-        <ChevronDown size={12} className="caret" />
-      </button>
-      {open && (
-        <div className={`ribbon-popover math-gallery${wide ? " wide" : ""}`} role="menu" style={{ top: position.top, left: position.left }} onMouseDown={(event) => event.preventDefault()}>
-          {children(() => setOpen(false))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function StructureGallery({ group, onPick }: { group: StructureGroup; onPick: (latex: string) => void }) {
   const t = useT();
   return (
-    <Popover label={t(group.label)} large icon={<span className="math-structure-icon"><Tex latex={group.icon} /></span>}>
+    <Dropdown label={t(group.label)} tip="math.structure" className="math-structure-button" popoverClassName="math-gallery" icon={<span className="math-structure-icon"><Tex latex={group.icon} /></span>}>
       {(close) =>
         group.sections.map((section) => (
           <div key={section.label} className="math-gallery-section">
@@ -104,7 +59,7 @@ function StructureGallery({ group, onPick }: { group: StructureGroup; onPick: (l
           </div>
         ))
       }
-    </Popover>
+    </Dropdown>
   );
 }
 
@@ -114,7 +69,7 @@ function SymbolGallery({ onPick }: { onPick: (latex: string) => void }) {
   const current = useMemo(() => SYMBOL_CATEGORIES.find((entry) => entry.id === category) ?? SYMBOL_CATEGORIES[0], [category]);
   return (
     <div className="math-symbols">
-      <select className="ribbon-select math-symbol-category" value={category} aria-label={t("Symbolgruppe")} onChange={(event) => setCategory(event.currentTarget.value)}>
+      <select className="ribbon-select math-symbol-category" data-tip="math.symbols" value={category} aria-label={t("Symbolgruppe")} onChange={(event) => setCategory(event.currentTarget.value)}>
         {SYMBOL_CATEGORIES.map((entry) => (
           <option key={entry.id} value={entry.id}>
             {t(entry.label)}
@@ -146,33 +101,21 @@ type Props = {
 };
 
 /** Gruppen der Registerkarte *Formel* (für `add(id, label, content)` im Menüband). */
-export function useMathRibbonGroups({ newFormula }: Props): Array<{ id: string; label: string; content: ReactNode }> {
+export function useMathRibbonGroups({ newFormula }: Props): RibbonGroupSpec[] {
   const t = useT();
   const target = useMathTarget();
   const insert = (latex: string) => (target ? target.insert(latex) : newFormula(false, latex));
-  const toolButton = (label: string, icon: ReactNode, onClick: () => void, active = false, title?: string) => (
-    <button
-      type="button"
-      className={`ribbon-button large${active ? " active" : ""}`}
-      title={title ?? label}
-      aria-label={label}
-      aria-pressed={active}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={onClick}
-    >
-      {icon}
-      <span className="ribbon-button-label">{label}</span>
-    </button>
-  );
   return [
     {
       id: "math-tools",
+      tone: "violet",
       label: t("Tools"),
+      icon: <Sigma size={24} />,
       content: (
         <>
-          {toolButton(t("Formel"), <Sigma size={22} />, () => newFormula(false), false, t("Neue abgesetzte Formel"))}
-          {toolButton(t("Im Text"), <Radical size={22} />, () => newFormula(true), false, t("Neue Formel im Text"))}
-          <Popover label={t("Häufige Formeln")} large wide icon={<span className="math-structure-icon"><Tex latex="\pi r^2" /></span>}>
+          <Button large label={t("Formel")} tip="insert.blockMath" icon={<Sigma size={24} />} onClick={() => newFormula(false)} />
+          <Button large label={t("Im Text")} tip="insert.inlineMath" icon={<Radical size={24} />} onClick={() => newFormula(true)} />
+          <Dropdown label={t("Häufige Formeln")} tip="math.common" large className="math-structure-button" popoverClassName="math-gallery wide" icon={<span className="math-structure-icon"><Tex latex="\pi r^2" /></span>}>
             {(close) => (
               <div className="math-common-list">
                 {COMMON_FORMULAS.map((formula) => (
@@ -191,29 +134,33 @@ export function useMathRibbonGroups({ newFormula }: Props): Array<{ id: string; 
                 ))}
               </div>
             )}
-          </Popover>
+          </Dropdown>
         </>
       ),
     },
     {
       id: "math-edit",
+      tone: "blue",
       label: t("Bearbeitung"),
+      icon: <PenLine size={24} />,
       content: (
-        <>
-          {toolButton(t("Grafisch"), <PenLine size={22} />, () => target?.setMode("visual"), target?.mode === "visual", t("Formel grafisch bearbeiten (wie in Word)"))}
-          {toolButton("LaTeX", <Code2 size={22} />, () => target?.setMode("code"), target?.mode === "code", t("LaTeX-Code der Formel bearbeiten"))}
-          {toolButton(t("Normaler Text"), <Type size={22} />, () => insert(String.raw`\text{#0}`), false, t("Normalen Text in die Formel einfügen"))}
-        </>
+        <Stack>
+          <Button label={t("Grafisch")} tip="math.visual" icon={<PenLine size={16} />} active={target?.mode === "visual"} onClick={() => target?.setMode("visual")} />
+          <Button label="LaTeX" tip="math.code" icon={<Code2 size={16} />} active={target?.mode === "code"} onClick={() => target?.setMode("code")} />
+          <Button label={t("Normaler Text")} tip="math.text" icon={<Type size={16} />} onClick={() => insert(String.raw`\text{#0}`)} />
+        </Stack>
       ),
     },
     {
       id: "math-symbols",
       label: t("Symbole"),
+      icon: <Omega size={24} />,
       content: <SymbolGallery onPick={insert} />,
     },
     {
       id: "math-structures",
       label: t("Strukturen"),
+      icon: <Radical size={24} />,
       content: (
         <div className="math-structures">
           {STRUCTURES.map((group) => (
